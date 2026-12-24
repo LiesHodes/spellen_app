@@ -4,7 +4,8 @@ import {
 } from './rules.js';
 import { finishedGames, playerStats, averageCurve, competition, records, PRIOR_GAMES } from './stats.js';
 import * as db from './store.js';
-import { openCamera, toJpeg, fileToJpeg, recognise } from './scan.js';
+import { openCamera, capture, watch, thumb } from './scan.js';
+import { patch, prepare, classify, encode } from './vision.js';
 import { lineChart, chartHover } from './chart.js';
 
 const $ = (id) => document.getElementById(id);
@@ -180,13 +181,12 @@ const diceGrid = (which, symbols) => `<div class="dice ${which === 'saved' ? 'sm
 
 function viewTurn(game, pid) {
   const problem = turnProblem(draft);
-  const canScan = Boolean(store.ref.code);
   const res = problem ? null : scoreTurn(draft, game.rules, game.player_ids.length);
   const n = countDice(draft.dice);
   // De kaart van een bestaande beurt blijft kiesbaar, ook als die nu uitstaat.
   const cards = cardsFor(game.rules);
   return `<section class="panel" id="turn"><h2>${draft.editId ? 'Beurt aanpassen: ' : 'Beurt van '}${esc(player(pid).name)}</h2>
-    <button class="btn ${canScan ? 'main' : ''} big wide scan" data-act="scan"><span aria-hidden="true">📷</span>Scan stenen en kaart</button>
+    <button class="btn main big wide scan" data-act="scan"><span aria-hidden="true">📷</span>Scan stenen en kaart</button>
     <h3>Kaart</h3><div class="cards">${cards.map((c) => `<button data-act="card" data-v="${c}" data-key="card-${c}" aria-pressed="${draft.card === c}"><span aria-hidden="true">${CARDS[c].icon}</span>${CARDS[c].name}</button>`).join('')}</div>
     ${draft.card ? `<p class="muted">${CARDS[draft.card].hint}</p>` : ''}
     <div class="row"><h3 class="grow">Eindstand van de dobbelstenen</h3><b class="num">${n}/8</b></div>${diceGrid('dice', SYMBOL_KEYS)}
@@ -286,12 +286,14 @@ function viewGroup() {
       <p class="muted">Controleer deze waarden met jullie eigen spelregels; edities verschillen.</p>` : ''}</section>
     <section class="panel"><h2>Spelers</h2><ul class="list">${[...S().players].sort((a, b) => a.archived - b.archived).map((p) => `<li>${dot(p)}<span class="grow">${esc(p.name)}${p.archived ? ' <span class="muted">(speelt niet meer mee)</span>' : ''}</span><button class="btn small" data-act="edit-player" data-v="${p.id}">Wijzigen</button></li>`).join('') || '<li class="muted">Nog geen spelers.</li>'}</ul>
     <button class="btn wide" data-act="add-player">Speler toevoegen</button></section>
+    <section class="panel"><h2>Scanner</h2><p class="muted">${S().samples.length ? `De camera kent ${new Set(S().samples.filter((x) => x.kind === 'die').map((x) => x.label)).size} van de 6 symbolen en ${new Set(S().samples.filter((x) => x.kind === 'card').map((x) => x.label)).size} van de ${cardsFor(s.rules.new).length} kaarten.` : 'De camera leert jullie stenen en kaarten kennen tijdens het scannen: wat hij niet herkent, wijs je één keer aan.'}</p>
+      ${S().samples.length ? '<button class="btn wide" data-act="forget-samples">Opnieuw laten leren</button>' : ''}</section>
     <section class="panel"><h2>Groep delen</h2>${store.ref.code ? `<p>Iedereen met deze code kan alles zien en invullen.</p><p class="code">${store.ref.code.match(/.{1,4}/g).join('-')}</p>
       <button class="btn main wide" data-act="share" data-v="${esc(link)}">Uitnodiging delen</button><button class="btn wide" data-act="rotate">Nieuwe code maken</button>`
       : db.cloudEnabled ? '<p>Deze groep staat alleen op dit toestel. Zet hem online om samen te spelen; alle potjes gaan mee.</p><button class="btn main wide" data-act="go-cloud">Groep online zetten</button>'
         : '<p class="muted">Deze groep staat alleen op dit toestel. Delen is nog niet ingesteld (zie README).</p>'}</section>
     <section class="panel"><h2>Groepen</h2>${groupList()}<div class="row"><button class="btn" data-act="rename-group">Naam wijzigen</button><button class="btn" data-act="add-group">Andere groep</button><button class="btn danger" data-act="leave">${store.ref.code ? 'Groep verlaten' : 'Groep wissen'}</button></div></section>
-    <section class="panel"><h2>Over je gegevens</h2><p class="muted">Gedeelde groepen staan in een Supabase-database en zijn alleen te openen met de groepscode. Een scanfoto gaat naar Claude (Anthropic) om de stenen te lezen; de app bewaart de foto niet.</p></section>`;
+    <section class="panel"><h2>Over je gegevens</h2><p class="muted">Gedeelde groepen staan in een Supabase-database en zijn alleen te openen met de groepscode. Scannen gebeurt op je telefoon: foto’s worden niet verstuurd of bewaard. Alleen kleine voorbeeldplaatjes van de stenen en kaarten worden met je groep gedeeld.</p></section>`;
 }
 const inviteLink = () => `${location.origin}${location.pathname}#join=${store.ref.code}`;
 
@@ -440,6 +442,9 @@ const actions = {
     });
   },
   scan() { scanDialog(); },
+  async 'forget-samples'() {
+    if (await confirmBox('Opnieuw laten leren?', 'Alle voorbeelden worden gewist voor de hele groep. Doe dit als de herkenning vaak fout gaat, of bij een andere doos.', 'Wissen')) run(() => store.pushSamples([], S().samples.map((x) => x.id)));
+  },
 
   norm(v) { perGame = Boolean(v); render(); },
   curve(v) {
@@ -496,54 +501,147 @@ const changes = {
 };
 
 // ---------- scannen ----------
-async function scanDialog() {
-  if (!store.ref.code) {
-    return toast(db.cloudEnabled ? 'Scannen werkt alleen in een gedeelde groep. Zet deze groep online bij Instellingen.' : 'Scannen werkt pas als de database en API-sleutel zijn ingesteld (zie README).');
+const KEEP = { die: 8, card: 4 }; // voorbeelden per symbool of kaart
+const isShip = (c) => /^ship/.test(c || '');
+
+/** Bewaart wat de speler heeft bevestigd, zodat de camera het volgende keer herkent. */
+async function learn(items) {
+  const add = [], remove = [];
+  for (const it of items) {
+    if (!it.label) continue;
+    const have = S().samples.filter((s) => s.kind === it.kind && s.label === it.label && !remove.includes(s.id));
+    const fresh = add.filter((s) => s.kind === it.kind && s.label === it.label).length;
+    // Goed en zeker herkend: dan voegt nog een voorbeeld weinig toe.
+    if (it.guess === it.label && it.sure && have.length + fresh >= 3) continue;
+    if (have.length + fresh >= KEEP[it.kind]) {
+      if (it.guess === it.label || !have.length) continue;
+      remove.push(have[0].id);
+    }
+    add.push({ id: crypto.randomUUID(), kind: it.kind, label: it.label, data: encode(it.bytes) });
   }
+  if (add.length) await store.pushSamples(add, remove).catch(() => toast('De scanvoorbeelden konden niet worden bewaard.'));
+}
+
+async function scanDialog() {
   const d = $('dialog');
   const target = draft;
-  let stop = null;
+  const cards = cardsFor(game().rules);
+  let open = true, session = 0, stopCamera = null, stopWatch = null, items = [], picking = null;
   d.className = 'camera';
-  d.innerHTML = `<div class="body"><video playsinline muted></video><div class="bar"><p role="status">Leg de 8 stenen los van elkaar naast de kaart en fotografeer van bovenaf.</p>
-    <div class="row"><button class="btn" data-x="close">Sluiten</button><button class="shutter" aria-label="Foto maken" disabled></button><label class="btn">Kies foto<input type="file" accept="image/*" capture="environment" hidden></label></div></div></div>`;
-  const video = d.querySelector('video'), status = d.querySelector('p'), shutter = d.querySelector('.shutter'), file = d.querySelector('input');
-  let open = true;
-  d.addEventListener('close', () => { open = false; stop?.(); d.className = ''; d.innerHTML = ''; }, { once: true });
-  d.querySelector('[data-x=close]').onclick = () => d.close();
-  d.showModal();
+  d.addEventListener('close', () => { open = false; stopWatch?.(); stopCamera?.(); d.className = ''; d.innerHTML = ''; d.onclick = null; }, { once: true });
 
-  const send = async (getImage) => {
-    shutter.disabled = file.disabled = true;
-    video.pause();
-    status.textContent = 'Stenen en kaart worden gelezen…';
-    try {
-      const out = await recognise(store.ref.code, await getImage(), cardsFor(game().rules));
-      if (!open) return;
-      d.close();
-      // Ondertussen kan iemand anders deze beurt al hebben opgeslagen.
-      if (draft !== target) return toast('Deze beurt is al door iemand anders ingevoerd.');
-      Object.assign(draft, { dice: { ...emptyDice(), ...out.dice }, saved: { ...emptyDice(), ...out.saved, skull: 0 }, island: null, scanned: true });
-      if (out.card) draft.card = out.card;
-      for (const k of SYMBOL_KEYS) draft.saved[k] = Math.min(draft.saved[k], draft.dice[k]);
-      render();
-      $('turn')?.scrollIntoView();
-      const n = countDice(draft.dice);
-      toast(n !== 8 ? `${n} van de 8 stenen herkend. Vul de rest aan.` : !out.card ? 'Kaart niet herkend. Kies hem hieronder.' : out.uncertain ? 'Gelukt, maar niet alles was goed te zien. Controleer het even.' : 'Gelezen! Controleer en sla op.');
-    } catch (e) {
-      if (!open) return;
-      status.textContent = e.message;
-      file.disabled = false;
-      if (stop) { shutter.disabled = false; video.play().catch(() => {}); }
-    }
+  const cameraView = () => {
+    d.className = 'camera';
+    d.innerHTML = `<div class="body"><div class="view"><video playsinline muted></video><canvas></canvas></div><div class="bar"><p role="status">Camera wordt gestart…</p>
+      <div class="row"><button class="btn" data-x="close">Sluiten</button><button class="shutter" data-x="shoot" aria-label="Foto maken" disabled></button><label class="btn">Kies foto<input type="file" accept="image/*" capture="environment" hidden></label></div></div></div>`;
+    d.querySelector('input').onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try { const bmp = await createImageBitmap(file); if (open) read(bmp, bmp.width, bmp.height); }
+      catch { if (open) d.querySelector('[role=status]').textContent = 'Deze foto kan niet worden geopend.'; }
+    };
   };
-  shutter.onclick = () => send(async () => toJpeg(video, video.videoWidth, video.videoHeight));
-  file.onchange = () => { if (file.files[0]) send(() => fileToJpeg(file.files[0])); };
-  try {
-    const s = await openCamera(video);
-    if (!open) return s();
-    stop = s;
-    shutter.disabled = false;
-  } catch { if (open) status.textContent = 'Geen toegang tot de camera. Tik op “Kies foto” om een foto te maken of te kiezen.'; }
+  const startWatch = () => {
+    const video = d.querySelector('video'), status = d.querySelector('[role=status]');
+    d.querySelector('.shutter').disabled = false;
+    const take = () => read(video, video.videoWidth, video.videoHeight);
+    stopWatch = watch(video, d.querySelector('.view canvas'), (f) => {
+      const text = f.dice.length || f.card
+        ? `${f.dice.length} van de 8 stenen · ${f.card ? 'kaart gevonden' : 'nog geen kaart'}`
+        : 'Leg de stenen los van elkaar naast de kaart, op een effen tafel.';
+      if (status.textContent !== text) status.textContent = text;
+    }, take);
+  };
+  const startCamera = async () => {
+    const mine = ++session; // vervalt zodra er een foto is gelezen
+    stopCamera?.(); stopCamera = null;
+    cameraView();
+    try {
+      const stop = await openCamera(d.querySelector('video'));
+      if (!open || mine !== session) return stop();
+      stopCamera = stop;
+      startWatch();
+    } catch { if (open && mine === session) d.querySelector('[role=status]').textContent = 'Geen toegang tot de camera. Tik op “Kies foto” om een foto te maken of te kiezen.'; }
+  };
+
+  const read = (source, w, h) => {
+    stopWatch?.();
+    const shot = capture(source, w, h);
+    if (!shot.dice.length && !shot.card) {
+      if (stopCamera) startWatch();
+      d.querySelector('[role=status]').textContent = 'Geen stenen gevonden. Gebruik een effen ondergrond met een andere kleur dan de stenen.';
+      return;
+    }
+    session++;
+    stopCamera?.(); stopCamera = null;
+    const known = { die: prepare(S().samples, 'die'), card: prepare(S().samples.filter((s) => cards.includes(s.label)), 'card') };
+    items = [...shot.dice.slice(0, 12).map((q) => ['die', q]), ...(shot.card ? [['card', shot.card]] : [])].map(([kind, q]) => {
+      const bytes = patch(shot.img, q, kind);
+      const r = classify(bytes, known[kind], kind);
+      // De drie schepen verschillen alleen in het aantal sabels: dat vragen we altijd.
+      const ship = kind === 'card' && isShip(r.label);
+      return { kind, bytes, img: thumb(shot.canvas, q), guess: ship ? null : r.label, label: ship ? null : r.label, sure: r.sure && !ship, ship };
+    });
+    // Zonder gevonden kaart kan hij hier alsnog gekozen worden.
+    if (!shot.card) items.push({ kind: 'card', label: null });
+    picking = items.findIndex((i) => !i.label);
+    review();
+  };
+
+  const review = () => {
+    d.className = 'review';
+    const dice = items.filter((i) => i.kind === 'die');
+    const open1 = items[picking];
+    const tile = (it) => {
+      const i = items.indexOf(it), info = it.kind === 'die' ? SYMBOLS[it.label] : CARDS[it.label];
+      return `<button class="tile ${it.label ? (it.sure || it.touched ? '' : 'doubt') : 'empty'}" data-x="tile" data-i="${i}" aria-pressed="${i === picking}">${it.img ? `<img src="${it.img}" alt="">` : ''}<span>${it.label ? `${info.icon}<small>${info.name}</small>` : '?'}</span></button>`;
+    };
+    const left = items.filter((i) => i.kind === 'die' && !i.label).length;
+    const options = !open1 ? [] : open1.kind === 'die' ? SYMBOL_KEYS.map((k) => [k, SYMBOLS[k]]) : (open1.ship ? cards.filter(isShip) : cards).map((k) => [k, CARDS[k]]);
+    d.innerHTML = `<div class="body"><h2>Klopt dit?</h2>
+      ${S().samples.length ? '' : '<p class="note">De eerste keer wijs je zelf aan wat je ziet. De app onthoudt het en herkent het daarna.</p>'}
+      <div class="tiles">${dice.map(tile).join('')}</div>${items.filter((i) => i.kind === 'card').map(tile).join('')}
+      ${dice.length !== 8 ? `<p class="muted">${dice.length} stenen gevonden in plaats van 8. ${dice.length < 8 ? 'Vul de rest zo zelf aan, of scan opnieuw.' : 'Tik een vlak aan dat geen steen is en kies “Geen steen”.'}</p>` : ''}
+      ${open1 ? `<h3>${open1.kind === 'die' ? 'Welk symbool ligt boven?' : open1.ship ? 'Hoeveel sabels staan er op het schip?' : 'Welke kaart is dit?'}</h3><div class="options">${options.map(([k, v]) => `<button data-x="label" data-v="${k}" aria-pressed="${open1.label === k}"><span aria-hidden="true">${v.icon}</span>${v.name}</button>`).join('')}
+        ${open1.kind === 'die' ? '<button data-x="drop"><span aria-hidden="true">✕</span>Geen steen</button>' : open1.ship ? '<button data-x="noship"><span aria-hidden="true">↩</span>Andere kaart</button>' : ''}</div>` : '<p class="muted">Niet goed? Tik op een steen of kaart om het te verbeteren.</p>'}
+      <div class="row"><button class="btn" data-x="again">Opnieuw</button><button class="btn main big grow" data-x="ok" ${left ? 'disabled' : ''}>${left ? `Nog ${left} aanwijzen` : 'Overnemen'}</button></div></div>`;
+  };
+  const next = () => { picking = items.findIndex((i) => !i.label); review(); };
+
+  const accept = () => {
+    // Ondertussen kan iemand anders deze beurt al hebben opgeslagen.
+    if (draft !== target) { d.close(); return toast('Deze beurt is al door iemand anders ingevoerd.'); }
+    const dice = emptyDice();
+    for (const it of items) if (it.kind === 'die') dice[it.label]++;
+    if (countDice(dice) > 8) return toast('Dat zijn meer dan 8 stenen.');
+    const card = items.find((i) => i.kind === 'card')?.label;
+    Object.assign(draft, { dice, saved: emptyDice(), island: null, scanned: true });
+    if (card) draft.card = card;
+    const taught = items.filter((i) => i.bytes);
+    d.close();
+    render();
+    $('turn')?.scrollIntoView();
+    toast(countDice(dice) < 8 ? 'Vul de ontbrekende stenen aan.' : card ? 'Overgenomen. Controleer en sla op.' : 'Kies nog de kaart.');
+    learn(taught);
+  };
+
+  d.onclick = (e) => {
+    const b = e.target.closest('[data-x]');
+    if (!b || b.disabled) return;
+    const it = items[picking];
+    ({
+      close: () => d.close(),
+      shoot: () => { const v = d.querySelector('video'); read(v, v.videoWidth, v.videoHeight); },
+      again: () => startCamera(),
+      tile: () => { picking = picking === Number(b.dataset.i) ? -1 : Number(b.dataset.i); review(); },
+      label: () => { it.label = b.dataset.v; it.touched = true; next(); },
+      drop: () => { items.splice(picking, 1); next(); },
+      noship: () => { it.ship = false; review(); },
+      ok: accept,
+    })[b.dataset.x]();
+  };
+  d.showModal();
+  startCamera();
 }
 
 // ---------- gebeurtenissen en synchronisatie ----------

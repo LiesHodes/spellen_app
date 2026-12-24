@@ -141,11 +141,23 @@ dialog::backdrop { background: #04101499; }
 dialog form, dialog .body { display: grid; gap: 14px; }
 dialog.camera { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; padding: 0; background: #000; color: #fff; }
 .camera .body { height: 100%; grid-template-rows: 1fr auto; gap: 0; }
-.camera video { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
+.camera .view { position: relative; min-height: 0; }
+.camera video, .camera canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .camera .bar { padding: 14px 16px calc(18px + env(safe-area-inset-bottom)); display: grid; gap: 12px; text-align: center; background: #000; }
 .camera .bar .row { justify-content: space-between; flex-wrap: nowrap; }
 .camera .btn { background: #1d333b; border-color: #45616b; color: #fff; }
 .shutter { width: 74px; height: 74px; border-radius: 50%; border: 5px solid #fff; background: #f0674c; flex: none; }
 .shutter:disabled { opacity: .4; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.tile { border: 2px solid var(--line); border-radius: 12px; background: var(--sunk); padding: 6px; display: grid; justify-items: center; gap: 4px; min-width: 0; }
+.tile img { width: 100%; height: 54px; object-fit: contain; }
+.tile span { font-size: 1.3rem; font-weight: 800; line-height: 1.15; display: grid; justify-items: center; }
+.tile small { font-size: .74rem; font-weight: 600; }
+.tile.doubt, .tile.empty { border-color: var(--c3); background: var(--warn-bg); color: var(--warn-ink); }
+.tile[aria-pressed=true] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.review .body > .tile { grid-template-columns: 60px 1fr; align-items: center; }
+.options { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
+.options button { min-height: 60px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); font-size: .8rem; font-weight: 600; line-height: 1.2; display: grid; place-content: center; justify-items: center; gap: 2px; padding: 5px; }
+.options span { font-size: 1.3rem; white-space: nowrap; }
 @media (max-width: 380px) { .die .add { font-size: .72rem; } main { padding: 10px; } }
 @media (prefers-reduced-motion: no-preference) { .bars .fill { transition: width .25s; } }

@@ -8,38 +8,35 @@ Scorebord voor het dobbelspel **1000 Bommen & Granaten**: scan de stenen en de k
 |---|---|---|
 | Waar | Supabase (Postgres-database) | In de browser (`localStorage`) |
 | Wie kan erbij | Iedereen met de groepscode of link | Alleen dit toestel |
-| Scannen | Ja | Nee, stenen intikken |
+| Scannen | Ja, voorbeelden gedeeld | Ja |
 
 - **Geen accounts.** Een groep heeft een willekeurige code van 12 tekens. Wie de code heeft, kan alles zien en wijzigen. Lekt de code uit, maak dan een nieuwe bij Instellingen.
 - **Samen invoeren.** Elke telefoon haalt elke 4 seconden wijzigingen op. Dezelfde beurt kan niet twee keer worden opgeslagen.
 - **Ruwe beurten.** We bewaren kaart en stenen per beurt, niet alleen de punten. Alle statistieken worden daaruit berekend, dus nieuwe statistieken werken ook voor oude potjes.
 - **Regels per potje.** Een potje bewaart de regels waarmee het begon. Instellingen aanpassen verandert oude potjes niet.
-- **Foto's** gaan naar Claude (Anthropic) om te lezen en worden door de app niet bewaard.
+- **Foto's** blijven op je telefoon. Alleen kleine voorbeeldplaatjes (24×24 of 32×48 punten) van stenen en kaarten worden met de groep gedeeld.
 
-Tabellen: `bg_groups`, `bg_players`, `bg_competitions`, `bg_games`, `bg_turns`, `bg_scan_usage`. Ze zijn dicht voor bezoekers; alles loopt via databasefuncties die de groepscode controleren.
+Tabellen: `bg_groups`, `bg_players`, `bg_competitions`, `bg_games`, `bg_turns`, `bg_samples`. Ze zijn dicht voor bezoekers; alles loopt via databasefuncties die de groepscode controleren.
+
+## Hoe werkt het scannen?
+
+Zonder AI en zonder internet: de app vergelijkt beelden op je eigen toestel.
+
+1. De camera zoekt vlakken die afsteken tegen de tafel: vierkanten zijn stenen, de grote rechthoek is de kaart. Liggen er 8 stenen en een kaart stil in beeld, dan maakt de app zelf de foto.
+2. Elk vlak wordt rechtgezet, het licht wordt gelijkgetrokken en het wordt vergeleken met voorbeelden.
+3. Kent de app iets nog niet, dan wijs je het één keer aan. Dat voorbeeld geldt voor de hele groep.
+
+Tips: gebruik een effen tafel of kleed met een andere kleur dan de stenen, leg de stenen los van elkaar en houd de telefoon recht erboven. Bij een Piratenschip vraagt de app altijd om het aantal sabels, omdat die kaarten te veel op elkaar lijken. Stenen op Schateiland geef je met de hand aan.
 
 ## Installeren
 
-De database en scanfunctie staan in het Supabase-project `spellen` en `docs/config.js` verwijst daarnaar. Nog nodig: het secret uit stap 2 en stap 4. De volledige stappen, voor een eigen installatie:
+De database staat in het Supabase-project `spellen` en `docs/config.js` verwijst daarnaar. Alleen stap 3 is nog nodig. De volledige stappen, voor een eigen installatie:
 
-1. **Database.** Voer `supabase/migrations/20261224000000_bommen_granaten.sql` uit in een Supabase-project.
-2. **Scanfunctie.** Deploy `supabase/functions/bg-scan` met *Verify JWT* uit (de functie controleert zelf de groepscode). Zet het secret `ANTHROPIC_API_KEY` in Supabase (Edge Functions → Secrets).
-3. **App.** Vul de project-URL en *publishable key* in `docs/config.js` in.
-4. **Online.** GitHub → Settings → Pages → *Deploy from a branch* → `main`, map `/docs`.
+1. **Database.** Voer de bestanden in `supabase/migrations` op volgorde uit in een Supabase-project.
+2. **App.** Vul de project-URL en *publishable key* in `docs/config.js` in.
+3. **Online.** GitHub → Settings → Pages → *Deploy from a branch* → `main`, map `/docs`.
 
-Zonder stap 1 tot 3 werkt de app ook, maar dan alleen op één toestel en zonder scannen.
-
-### Kosten van scannen
-
-Een scan kost naar schatting $0,02 met het standaardmodel. Optionele secrets:
-
-| Secret | Standaard | |
-|---|---|---|
-| `SCAN_MODEL` | `claude-opus-5-6` | Goedkoper: `claude-sonnet-5-6` of `claude-haiku-5-5` |
-| `SCAN_GROUP_LIMIT` | 200 | Scans per groep per dag |
-| `SCAN_TOTAL_LIMIT` | 300 | Scans per dag, alle groepen samen |
-
-Iedereen die de app vindt kan een groep maken en dus scannen. Stel daarom ook een maandlimiet in bij Anthropic.
+Zonder stap 1 en 2 werkt de app ook, maar dan alleen op één toestel.
 
 ## Spelversies
 
@@ -64,4 +61,4 @@ npm start
 npm test
 ```
 
-`tests/db.mjs` test de databasefuncties tegen een lege lokale Postgres. Spelregels staan in `docs/js/rules.js`, statistieken in `docs/js/stats.js`.
+`tests/db.mjs` test de databasefuncties tegen een lege lokale Postgres. Spelregels staan in `docs/js/rules.js`, beeldherkenning in `docs/js/vision.js`, statistieken in `docs/js/stats.js`.

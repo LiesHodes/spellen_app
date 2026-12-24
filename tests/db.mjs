@@ -17,9 +17,8 @@ const B = (await val("select public.bg_create_group('B') v")).code;
 assert.match(A, /^[A-HJ-NP-Z2-9]{12}$/);
 
 // Tabellen en interne functies zijn dicht voor bezoekers.
-for (const t of ['groups', 'players', 'games', 'turns', 'competitions', 'scan_usage'])
+for (const t of ['groups', 'players', 'games', 'turns', 'competitions', 'samples'])
   await fails(c.query(`select * from public.bg_${t}`), 'permission denied');
-await fails(c.query("select public.bg_claim_scan('x', 1, 1)"), 'permission denied');
 await fails(c.query('select public.bg_new_code()'), 'permission denied');
 assert.equal(await load('NOPE'), null);
 await fails(push('NOPE', 'player', { id: uuid(), name: 'x' }), 'UNKNOWN_CODE');
@@ -60,15 +59,20 @@ const fresh = await val('select public.bg_rotate_code($1) v', [A]);
 assert.equal(await load(A), null);
 assert.ok(await load(fresh));
 
-// Scanlimieten.
-await c.query('reset role');
-await c.query('set role service_role');
-const claim = (code, perGroup, total) => val('select public.bg_claim_scan($1, $2, $3) v', [code, perGroup, total]);
-assert.equal(await claim(fresh, 2, 1000), 'ok');
-assert.equal(await claim(fresh, 2, 1000), 'ok');
-assert.equal(await claim(fresh, 2, 1000), 'limit');
-assert.equal(await claim(fresh, 9, 2), 'limit');
-assert.equal(await claim('NOPE', 9, 1000), 'unknown_code');
+// Scanvoorbeelden: delen, wissen en grenzen.
+const teach = (code, add, remove = []) => val('select public.bg_push_samples($1, $2, $3) v', [code, JSON.stringify(add), remove]);
+const sample = () => ({ id: uuid(), kind: 'die', label: 'coin', data: 'AAAA' });
+const one = sample();
+await teach(fresh, [one, sample()]);
+assert.equal((await load(fresh)).samples.length, 2);
+await teach(B, [one], [one.id]); // andere groep verandert niets
+assert.equal((await load(fresh)).samples.filter((x) => !x.deleted).length, 2);
+await teach(fresh, [], [one.id]);
+assert.deepEqual((await load(fresh)).samples.filter((x) => x.deleted).map((x) => x.data), ['']);
+await fails(teach('NOPE', []), 'UNKNOWN_CODE');
+await fails(teach(fresh, [{ ...sample(), data: 'A'.repeat(7000) }]), 'check constraint');
+await teach(fresh, Array.from({ length: 200 }, sample));
+await fails(teach(fresh, Array.from({ length: 200 }, sample)), 'INVALID');
 
 await c.end();
 console.log('Databasetests geslaagd');

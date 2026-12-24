@@ -2,7 +2,7 @@
 import { SUPABASE_URL, SUPABASE_KEY } from '../config.js';
 
 export const cloudEnabled = Boolean(SUPABASE_URL && SUPABASE_KEY);
-const KINDS = { player: 'players', competition: 'competitions', game: 'games', turn: 'turns' };
+const KINDS = { player: 'players', competition: 'competitions', game: 'games', turn: 'turns', sample: 'samples' };
 const GROUPS_KEY = 'bg.groups';
 const CURRENT_KEY = 'bg.current';
 const dataKey = (ref) => `bg.data.${ref.code || ref.id}`;
@@ -56,7 +56,7 @@ export function forgetGroup(ref) {
   localStorage.removeItem(dataKey(ref));
 }
 
-const empty = (name) => ({ version: 0, group: { name, settings: {} }, players: [], competitions: [], games: [], turns: [] });
+const empty = (name) => ({ version: 0, group: { name, settings: {} }, players: [], competitions: [], games: [], turns: [], samples: [] });
 
 export async function createGroup(name, shared) {
   let ref;
@@ -96,6 +96,10 @@ export class Store {
   constructor(ref) {
     this.ref = ref;
     this.state = read(dataKey(ref), empty(ref.name));
+    if (!this.state.samples) { // bewaard door een eerdere versie van de app
+      this.state.samples = [];
+      if (ref.code) this.state.version = 0;
+    }
   }
 
   save() {
@@ -131,12 +135,23 @@ export class Store {
     this.save();
   }
 
+  /** Bewaart scanvoorbeelden en wist oude. */
+  async pushSamples(add, remove = []) {
+    if (this.ref.code) {
+      await rpc('bg_push_samples', { p_code: this.ref.code, p_add: add, p_remove: remove });
+      if (await this.sync().then(() => true, () => false)) return;
+    }
+    merge(this.state, 'sample', [...add, ...remove.map((id) => ({ id, deleted: true }))]);
+    this.save();
+  }
+
   /** Zet een groep van dit toestel over naar een gedeelde groep. */
   async shareLocal() {
     const ref = await rpc('bg_create_group', { p_name: this.state.group.name });
     const send = (kind, row) => rpc('bg_push', { p_code: ref.code, p_kind: kind, p_row: row });
     await send('group', this.state.group);
-    for (const [kind, list] of Object.entries(KINDS)) for (const row of this.state[list]) await send(kind, row);
+    for (const [kind, list] of Object.entries(KINDS)) if (kind !== 'sample') for (const row of this.state[list]) await send(kind, row);
+    await rpc('bg_push_samples', { p_code: ref.code, p_add: this.state.samples, p_remove: [] });
     const old = this.ref;
     const joined = await joinGroup(ref.code);
     forgetGroup(old);

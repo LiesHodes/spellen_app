@@ -1,12 +1,8 @@
-// Camera en beeldherkenning.
-import { SUPABASE_URL, SUPABASE_KEY } from '../config.js';
+// Camera: beeld ophalen en live zoeken. De herkenning zelf staat in vision.js.
+import { detect } from './vision.js';
 
-const ERRORS = {
-  not_configured: 'Scannen is nog niet ingesteld: de API-sleutel ontbreekt op de server (zie README).',
-  unknown_code: 'Deze groepscode bestaat niet (meer).',
-  limit: 'De scanlimiet van vandaag is bereikt. Vul de stenen met de hand in.',
-  busy: 'De scandienst is even druk. Probeer het zo opnieuw.',
-};
+const FULL = 1600;  // breedte waarop symbolen worden gelezen
+const QUICK = 480;  // breedte waarop stenen worden gezocht
 
 export async function openCamera(video) {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('no-camera');
@@ -19,31 +15,65 @@ export async function openCamera(video) {
   return () => stream.getTracks().forEach((t) => t.stop());
 }
 
-/** Verkleint een videobeeld of foto tot een JPEG (base64, zonder prefix). */
-export function toJpeg(source, width, height) {
-  const scale = Math.min(1, 1568 / Math.max(width, height));
-  const canvas = document.createElement('canvas');
+function draw(source, width, height, max, canvas = document.createElement('canvas')) {
+  const scale = Math.min(1, max / Math.max(width, height));
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
-  canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+  canvas.getContext('2d', { willReadFrequently: true }).drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+const pixels = (c) => c.getContext('2d').getImageData(0, 0, c.width, c.height);
+
+/** Eén scherp beeld met de gevonden vierhoeken. source: video of ImageBitmap. */
+export function capture(source, width, height) {
+  const full = draw(source, width, height, FULL);
+  const quick = draw(full, full.width, full.height, QUICK);
+  const k = full.width / quick.width;
+  const up = (q) => q.map((p) => [p[0] * k, p[1] * k]);
+  const { dice, card } = detect(pixels(quick));
+  return { canvas: full, img: pixels(full), dice: dice.map(up), card: card && up(card) };
 }
 
-export async function fileToJpeg(file) {
-  const bmp = await createImageBitmap(file);
-  return toJpeg(bmp, bmp.width, bmp.height);
+/**
+ * Zoekt doorlopend in het videobeeld en tekent wat er gevonden is.
+ * onSteady wordt één keer aangeroepen als 8 stenen en de kaart stilliggen.
+ */
+export function watch(video, overlay, onFrame, onSteady) {
+  const small = document.createElement('canvas');
+  let timer, last = null, steady = 0, stopped = false;
+  const tick = () => {
+    if (stopped) return;
+    if (video.videoWidth && !video.paused) {
+      draw(video, video.videoWidth, video.videoHeight, QUICK, small);
+      const found = detect(pixels(small));
+      overlay.width = small.width; overlay.height = small.height;
+      const g = overlay.getContext('2d');
+      g.lineWidth = 3;
+      for (const q of [...found.dice, ...(found.card ? [found.card] : [])]) {
+        g.strokeStyle = q === found.card ? '#ffd166' : '#5fffa8';
+        g.beginPath(); q.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.stroke();
+      }
+      onFrame(found);
+      const complete = found.dice.length === 8 && found.card;
+      const mid = found.dice.map((q) => [(q[0][0] + q[2][0]) / 2, (q[0][1] + q[2][1]) / 2]);
+      const still = complete && last && mid.every((m) => last.some((l) => Math.hypot(l[0] - m[0], l[1] - m[1]) < 6));
+      steady = still ? steady + 1 : 0;
+      last = complete ? mid : null;
+      if (steady >= 4) { stopped = true; onSteady(); return; }
+    }
+    timer = setTimeout(tick, 140);
+  };
+  tick();
+  return () => { stopped = true; clearTimeout(timer); };
 }
 
-export async function recognise(code, image, cards) {
-  let res;
-  try {
-    res = await fetch(`${SUPABASE_URL}/functions/v1/bg-scan`, {
-      method: 'POST',
-      headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, image, cards }),
-    });
-  } catch { throw new Error('Geen verbinding met de scandienst.'); }
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(ERRORS[body.error] || 'De foto kon niet worden gelezen. Probeer het opnieuw, met meer licht.');
-  return body;
+/** Uitsnede van een gevonden vlak, om te laten zien. */
+export function thumb(canvas, quad) {
+  const xs = quad.map((p) => p[0]), ys = quad.map((p) => p[1]);
+  const x = Math.min(...xs), y = Math.min(...ys), w = Math.max(...xs) - x, h = Math.max(...ys) - y;
+  const out = document.createElement('canvas');
+  const k = 128 / Math.max(w, h);
+  out.width = w * k; out.height = h * k;
+  out.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, out.width, out.height);
+  return out.toDataURL('image/jpeg', 0.8);
 }
