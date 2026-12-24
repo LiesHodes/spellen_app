@@ -1,0 +1,593 @@
+import {
+  SYMBOLS, SYMBOL_KEYS, CARDS, SPECIAL_CARDS, VARIANTS, cardsFor, emptyDice, countDice, mergeSettings,
+  islandPossible, savedMatters, turnProblem, scoreTurn, replay,
+} from './rules.js';
+import { finishedGames, playerStats, averageCurve, competition, records, PRIOR_GAMES } from './stats.js';
+import * as db from './store.js';
+import { openCamera, toJpeg, fileToJpeg, recognise } from './scan.js';
+import { lineChart, chartHover } from './chart.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const fmt = (n) => Math.round(n).toLocaleString('nl-NL');
+const dec = (n, d = 1) => n.toLocaleString('nl-NL', { maximumFractionDigits: d, minimumFractionDigits: d });
+const signed = (n) => `<span class="num ${n < 0 ? 'neg' : n > 0 ? 'pos' : ''}">${n > 0 ? '+' : ''}${fmt(n)}</span>`;
+const day = (iso) => new Date(iso).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
+const names = (ids) => new Intl.ListFormat('nl').format(ids.map((id) => player(id).name));
+
+let store = null;
+let tab = 'play';
+let gameId = null;       // geopend potje
+let setup = null;        // concept voor een nieuw potje
+let draft = null;        // concept van de huidige beurt
+let filter = { competition: '', variant: '' };
+let perGame = true;
+let curvePlayers = null;
+let compId = '';
+let busy = false;
+
+const S = () => store.state;
+const player = (id) => S().players.find((p) => p.id === id) || { id, name: '?', color: 0 };
+const activePlayers = () => S().players.filter((p) => !p.archived);
+const settings = () => mergeSettings(S().group.settings);
+const turnsOf = (id) => S().turns.filter((t) => t.game_id === id).sort((a, b) => a.seq - b.seq);
+const dot = (p) => `<i class="dot c${p.color}"></i>`;
+
+// ---------- algemeen ----------
+let toastTimer;
+function toast(msg) {
+  $('toast').textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 4500);
+}
+
+/** Voert een opslagactie uit, met foutmelding en bescherming tegen dubbel tikken. */
+async function run(fn) {
+  if (busy) return false;
+  busy = true;
+  try { await fn(); return true; }
+  catch (e) {
+    if (!(e instanceof db.StoreError)) console.error(e);
+    if (e.code === 'TURN_TAKEN') { draft = null; await store.sync().catch(() => {}); }
+    toast(e instanceof db.StoreError ? e.message : 'Er ging iets mis bij het opslaan.');
+    return false;
+  } finally { busy = false; render(); }
+}
+
+/** Dialoog; geeft FormData terug, of null bij annuleren. */
+function ask(html, okLabel = 'Opslaan') {
+  const d = $('dialog');
+  d.className = '';
+  d.innerHTML = `<form method="dialog">${html}<div class="row"><button class="btn grow" value="" formnovalidate>Annuleren</button>
+    <button class="btn main grow" value="ok">${okLabel}</button></div></form>`;
+  d.returnValue = '';
+  d.showModal();
+  d.querySelector('input,select')?.focus();
+  // Enter kiest anders de eerste knop (Annuleren).
+  d.querySelector('form').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); d.querySelector('.main').click(); }
+  });
+  return new Promise((res) => d.addEventListener('close', () =>
+    res(d.returnValue === 'ok' ? new FormData(d.querySelector('form')) : null), { once: true }));
+}
+const confirmBox = (title, text, ok) => ask(`<h2>${esc(title)}</h2><p>${esc(text)}</p>`, ok);
+
+function render() {
+  const key = document.activeElement?.dataset?.key;
+  $('top').innerHTML = store
+    ? `<h1>${esc(S().group.name)}</h1><small>${store.ref.code ? '☁️ gedeeld' : '📱 dit toestel'}</small>`
+    : '<h1>💣 Bommen & Granaten</h1>';
+  $('tabs').hidden = !store;
+  if (store) {
+    $('tabs').innerHTML = [['play', '🎲', 'Spelen'], ['stats', '📊', 'Statistieken'], ['comp', '🏆', 'Competitie'], ['group', '⚙️', 'Instellingen']]
+      .map(([id, i, l]) => `<button data-act="tab" data-v="${id}" data-key="tab-${id}" ${tab === id ? 'aria-current="page"' : ''}><span aria-hidden="true">${i}</span>${l}</button>`).join('');
+  }
+  $('view').innerHTML = !store ? viewWelcome() : { play: viewPlay, stats: viewStats, comp: viewComp, group: viewGroup }[tab]();
+  if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+}
+
+// ---------- welkom ----------
+function viewWelcome() {
+  return `<section class="panel"><h2>Nieuwe groep</h2>
+    <p class="muted">Een groep bevat jullie spelers, potjes en competities.</p>
+    <label class="field">Naam van de groep<input type="text" id="new-name" maxlength="60" placeholder="Bijv. Familie Piraat"></label>
+    ${db.cloudEnabled ? '<button class="btn main wide" data-act="create" data-v="cloud">Gedeelde groep maken</button>' : ''}
+    <button class="btn wide ${db.cloudEnabled ? '' : 'main'}" data-act="create" data-v="local">Groep op alleen dit toestel</button>
+    ${db.cloudEnabled ? '' : '<p class="muted">Delen met anderen is nog niet ingesteld. Een groep die je nu maakt kun je later alsnog delen.</p>'}</section>
+    ${db.cloudEnabled ? `<section class="panel"><h2>Meedoen met een groep</h2>
+    <label class="field">Groepscode of link<input type="text" id="join-code" autocapitalize="characters" autocomplete="off" placeholder="ABCD-EFGH-JKLM"></label>
+    <button class="btn wide" data-act="join">Meedoen</button></section>` : ''}
+    ${db.listGroups().length ? `<section class="panel"><h2>Jouw groepen</h2>${groupList()}</section>` : ''}`;
+}
+const groupList = () => `<ul class="list">${db.listGroups().map((g) => `<li><button class="link" data-act="open-group" data-v="${esc(db.refId(g))}"><b>${esc(g.name)}</b></button>
+  <span class="muted">${g.code ? 'gedeeld' : 'dit toestel'}</span></li>`).join('')}</ul>`;
+
+// ---------- spelen ----------
+function viewPlay() {
+  if (setup) return viewSetup();
+  const game = S().games.find((g) => g.id === gameId);
+  if (game) return viewGame(game);
+  const games = [...S().games].sort((a, b) => b.started_at.localeCompare(a.started_at));
+  const item = (g) => {
+    const r = replay(g, turnsOf(g.id));
+    return { g, done: r.finished, html: `<li><button class="link" data-act="open-game" data-v="${g.id}"><b>${esc(names(g.player_ids))}</b><br>
+      <span class="muted">${r.finished ? (r.winners.length ? `🏆 ${esc(names(r.winners))} met ${fmt(r.totals[r.winners[0]])}` : '') : `Ronde ${r.round}`} · ${day(g.started_at)} · ${VARIANTS[g.variant]}</span></button></li>` };
+  };
+  const items = games.map(item);
+  const open = items.filter((i) => !i.done), done = items.filter((i) => i.done);
+  return `<button class="btn main big wide" data-act="new-game">🎲 Nieuw potje</button>
+    ${open.length ? `<section class="panel"><h2>Bezig</h2><ul class="list">${open.map((i) => i.html).join('')}</ul></section>` : ''}
+    <section class="panel"><h2>Gespeeld</h2>${done.length ? `<ul class="list">${done.map((i) => i.html).join('')}</ul>` : '<p class="muted">Nog geen potjes uitgespeeld.</p>'}</section>`;
+}
+
+function viewSetup() {
+  const pool = activePlayers();
+  const chosen = setup.players.map(player);
+  const comps = S().competitions.filter((c) => !c.archived);
+  return `<section class="panel"><h2>Wie doen er mee?</h2>
+    <p class="muted">Tik in de volgorde waarin jullie aan de beurt zijn (2 tot 10 spelers).</p>
+    <div class="chips">${pool.map((p) => {
+      const i = setup.players.indexOf(p.id);
+      return `<button class="chip" data-act="pick" data-v="${p.id}" data-key="pick-${p.id}" aria-pressed="${i >= 0}">${dot(p)}${esc(p.name)}${i >= 0 ? ` <b>${i + 1}</b>` : ''}</button>`;
+    }).join('')}</div>
+    <div class="row tight"><input class="grow" type="text" id="quick-player" data-key="quick" maxlength="30" placeholder="Nieuwe speler" aria-label="Naam nieuwe speler">
+    <button class="btn" data-act="quick-player">Toevoegen</button></div>
+    ${chosen.length ? `<p><b>Volgorde:</b> ${chosen.map((p) => esc(p.name)).join(' → ')}</p>` : ''}</section>
+    <section class="panel"><h2>Spel</h2>
+    <div class="seg" role="group" aria-label="Spelversie">${Object.entries(VARIANTS).map(([v, l]) => `<button data-act="setup-variant" data-v="${v}" data-key="sv-${v}" aria-pressed="${setup.variant === v}">${l}</button>`).join('')}</div>
+    <p class="muted">Tot ${fmt(settings().rules[setup.variant].target)} punten${setup.variant === 'new' ? ', met de speciale kaarten' : ''}. Aan te passen bij Instellingen.</p>
+    <label class="field">Competitie<select data-change="setup-comp"><option value="">Geen (vriendschappelijk)</option>${comps.map((c) => `<option value="${c.id}" ${setup.competition === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></section>
+    <div class="row"><button class="btn" data-act="cancel-setup">Annuleren</button>
+    <button class="btn main big grow" data-act="start-game" ${setup.players.length < 2 ? 'disabled' : ''}>Start potje</button></div>`;
+}
+
+function newDraft(game, seq, turn = null) {
+  return {
+    gameId: game.id, seq, editId: turn?.id || null, card: turn?.card || null, dice: { ...emptyDice(), ...turn?.dice },
+    saved: { ...emptyDice(), ...turn?.saved }, island: turn?.island ?? null, scanned: turn?.scanned || false,
+  };
+}
+
+function viewGame(game) {
+  const turns = turnsOf(game.id);
+  const r = replay(game, turns);
+  if (draft && (draft.gameId !== game.id || (draft.editId ? !turns.some((t) => t.id === draft.editId) : draft.seq !== turns.length))) draft = null;
+  if (!draft && !r.finished) draft = newDraft(game, turns.length);
+  if (r.finished && !draft?.editId) draft = null;
+  const current = draft?.editId ? turns.find((t) => t.id === draft.editId).player_id : r.nextPlayer;
+  const comp = S().competitions.find((c) => c.id === game.competition_id);
+  const order = r.finished ? [...game.player_ids].sort((a, b) => r.totals[b] - r.totals[a]) : game.player_ids;
+  const curves = game.player_ids.map((p) => ({ name: player(p).name, color: player(p).color,
+    values: [0, ...r.steps.filter((_, i) => (i + 1) % game.player_ids.length === 0 || i === r.steps.length - 1).map((s) => s.totals[p])] }));
+
+  return `<div class="row"><button class="btn small" data-act="back">← Potjes</button><span class="muted grow">${comp ? `🏆 ${esc(comp.name)} · ` : ''}${VARIANTS[game.variant]} · tot ${fmt(game.rules.target)}</span></div>
+    ${r.finished ? `<section class="panel"><div class="podium"><span aria-hidden="true">🏆</span><div><h2>${r.winners.length > 1 ? 'Gelijkspel' : `${esc(names(r.winners))} wint!`}</h2><p class="muted">${r.magicWinner ? 'Piratenmagie: negen gelijke!' : `${fmt(Math.max(...Object.values(r.totals)))} punten na ${Math.ceil(r.steps.length / game.player_ids.length)} rondes`}</p></div></div>
+      <button class="btn main wide" data-act="rematch">Nog een potje met dezelfde spelers</button></section>` : ''}
+    <section class="panel"><div class="row"><h2 class="grow">Stand</h2>${r.finished ? '' : `<span class="muted">Ronde ${r.round}</span>`}</div>
+      <div class="score">${order.map((id) => { const p = player(id); return `<div class="${id === r.nextPlayer ? 'turn' : ''}">${dot(p)}<b>${esc(p.name)}</b>${id === r.nextPlayer ? '<small>aan de beurt</small>' : ''}<span class="num">${fmt(r.totals[id])}</span></div>`; }).join('')}</div>
+      ${r.finalRound ? `<p class="note">Laatste ronde! ${esc(player(r.finalRound.by).name)} heeft het doel gehaald. Nog ${r.finalRound.left} ${r.finalRound.left === 1 ? 'beurt' : 'beurten'}.</p>` : ''}</section>
+    ${draft ? viewTurn(game, current) : ''}
+    ${r.steps.length >= game.player_ids.length ? `<section class="panel"><h2>Verloop</h2>${lineChart(curves, 'Stand per ronde')}</section>` : ''}
+    ${r.steps.length ? `<section class="panel"><div class="row"><h2 class="grow">Beurten</h2><button class="btn small" data-act="undo">Laatste wissen</button></div>
+      <ul class="list">${[...r.steps].reverse().map((s) => `<li>${dot(player(s.turn.player_id))}<button class="link" data-act="edit-turn" data-v="${s.turn.id}" aria-label="Beurt van ${esc(player(s.turn.player_id).name)} aanpassen"><b>${esc(player(s.turn.player_id).name)}</b> <span class="muted">${esc(CARDS[s.turn.card]?.name)}</span><br><span>${SYMBOL_KEYS.map((k) => SYMBOLS[k].icon.repeat(s.turn.dice[k] || 0)).join('')}</span></button>
+        <span>${s.result.others ? `<small class="muted">anderen</small> ${signed(s.result.others)}` : signed(s.deltas[s.turn.player_id])}</span></li>`).join('')}</ul></section>` : ''}
+    <div class="row">${r.finished ? '' : '<button class="btn small" data-act="stop-game">Potje nu beëindigen</button>'}<button class="btn small danger" data-act="delete-game">Potje verwijderen</button></div>`;
+}
+
+const diceGrid = (which, symbols) => `<div class="dice ${which === 'saved' ? 'small-dice' : ''}">${symbols.map((k) => { const n = draft[which][k]; return `<div class="die ${n ? 'has' : ''}">
+  <button class="add" data-act="die" data-w="${which}" data-v="${k}" data-d="1" data-key="${which}-${k}+" aria-label="${SYMBOLS[k].name} erbij"><span aria-hidden="true">${SYMBOLS[k].icon}</span>${SYMBOLS[k].name}</button>
+  <button class="less" data-act="die" data-w="${which}" data-v="${k}" data-d="-1" data-key="${which}-${k}-" aria-label="${SYMBOLS[k].name} eraf">−</button><output>${n}</output></div>`; }).join('')}</div>`;
+
+function viewTurn(game, pid) {
+  const problem = turnProblem(draft);
+  const canScan = Boolean(store.ref.code);
+  const res = problem ? null : scoreTurn(draft, game.rules, game.player_ids.length);
+  const n = countDice(draft.dice);
+  // De kaart van een bestaande beurt blijft kiesbaar, ook als die nu uitstaat.
+  const cards = cardsFor(game.rules);
+  return `<section class="panel" id="turn"><h2>${draft.editId ? 'Beurt aanpassen: ' : 'Beurt van '}${esc(player(pid).name)}</h2>
+    <button class="btn ${canScan ? 'main' : ''} big wide scan" data-act="scan"><span aria-hidden="true">📷</span>Scan stenen en kaart</button>
+    <h3>Kaart</h3><div class="cards">${cards.map((c) => `<button data-act="card" data-v="${c}" data-key="card-${c}" aria-pressed="${draft.card === c}"><span aria-hidden="true">${CARDS[c].icon}</span>${CARDS[c].name}</button>`).join('')}</div>
+    ${draft.card ? `<p class="muted">${CARDS[draft.card].hint}</p>` : ''}
+    <div class="row"><h3 class="grow">Eindstand van de dobbelstenen</h3><b class="num">${n}/8</b></div>${diceGrid('dice', SYMBOL_KEYS)}
+    ${draft.card && draft.card !== 'zombie' && islandPossible(draft) ? `<div class="grid"><h3>Had je bij de eerste worp al 4 of meer 💀?</h3><p class="muted">Dan ging je naar Doodskopeiland en verliezen de anderen punten.</p>
+      <div class="seg" style="margin-top:8px"><button data-act="island" data-v="1" data-key="isl-1" aria-pressed="${draft.island === true}">Ja, eiland</button><button data-act="island" data-v="" data-key="isl-0" aria-pressed="${draft.island === false}">Nee, af</button></div></div>` : ''}
+    ${savedMatters(draft) ? `<h3>Welke stenen lagen veilig op Schateiland?</h3>${diceGrid('saved', SYMBOL_KEYS.filter((k) => k !== 'skull'))}` : ''}
+    <div class="result" aria-live="polite">${res ? `<strong class="num ${res.own < 0 || (!res.own && res.others < 0) ? 'neg' : ''}">${res.others ? `Anderen ${res.others > 0 ? '+' : ''}${fmt(res.others)}` : `${fmt(res.own)} punten`}</strong>${res.magic ? '<b>Piratenmagie! Dit wint het potje direct.</b>' : ''}${res.lines.map(([l, p]) => `<div><span>${l}</span><span class="num">${fmt(p)}</span></div>`).join('')}` : `<span class="muted">${problem}</span>`}</div>
+    <div class="row">${draft.editId ? '<button class="btn" data-act="cancel-edit">Annuleren</button>' : `<button class="btn" data-act="clear">Leegmaken</button>`}<button class="btn main big grow" data-act="save-turn" ${problem ? 'disabled' : ''}>Beurt opslaan</button></div></section>`;
+}
+
+// ---------- statistieken ----------
+function bars(rows, format) {
+  const max = Math.max(...rows.map((r) => r.v), 0);
+  return `<div class="bars">${rows.sort((a, b) => b.v - a.v).map((r) => `<div><span class="name">${esc(r.p.name)}</span><span class="track"><span class="fill" style="width:${max ? Math.max(0, (r.v / max) * 100) : 0}%"></span></span><b class="num">${format(r.v)}</b></div>`).join('')}</div>`;
+}
+
+function viewStats() {
+  const results = finishedGames(S(), { competition: filter.competition || null, variant: filter.variant || null });
+  const filters = `<section class="panel"><div class="row"><label class="field grow">Competitie<select data-change="f-comp"><option value="">Alle potjes</option>${S().competitions.map((c) => `<option value="${c.id}" ${filter.competition === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <label class="field grow">Versie<select data-change="f-variant"><option value="">Oud en nieuw</option>${Object.entries(VARIANTS).map(([v, l]) => `<option value="${v}" ${filter.variant === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+    <p class="muted">${results.length} uitgespeelde ${results.length === 1 ? 'potje' : 'potjes'}</p></section>`;
+  if (!results.length) return `${filters}<section class="panel"><h2>Nog niets te tellen</h2><p class="muted">Zodra er een potje is uitgespeeld, verschijnen hier de statistieken.</p></section>`;
+
+  const st = playerStats(results).map((s) => ({ ...s, p: player(s.id) }));
+  const rec = records(results);
+  const metric = (title, total, unit = '', decimals = 0) => `<section class="panel"><h2>${title}</h2>${bars(st.map((s) => ({ p: s.p, v: perGame ? s[total] / s.games : s[total] })), (v) => (perGame ? dec(v, decimals) : fmt(v)) + unit)}</section>`;
+  const award = (icon, title, value, fmtValue, min = false) => {
+    const list = st.map((s) => ({ p: s.p, v: value(s) })).filter((x) => Number.isFinite(x.v) && (min || x.v > 0));
+    if (!list.length) return '';
+    const best = Math[min ? 'min' : 'max'](...list.map((x) => x.v));
+    return `<div><span aria-hidden="true">${icon}</span><small>${title}</small><b>${esc(new Intl.ListFormat('nl').format(list.filter((x) => x.v === best).map((x) => x.p.name)))}</b><span class="num">${fmtValue(best)}</span></div>`;
+  };
+  const record = (icon, title, key, f = fmt) => (rec[key] ? `<div><span aria-hidden="true">${icon}</span><small>${title}</small><b class="num">${f(rec[key].value)}</b><span>${esc(player(rec[key].player).name)} · ${day(rec[key].at)}</span></div>` : '');
+  const cardKeys = Object.keys(CARDS).filter((c) => st.some((s) => s.cards[c]));
+  curvePlayers ??= st.slice(0, 4).map((s) => s.id);
+  const pct = (v) => `${Math.round(v * 100)}%`;
+
+  return `${filters}
+    <section class="panel"><h2>Records</h2><div class="awards">
+      ${record('💰', 'Beste beurt', 'turn')}${record('👑', 'Hoogste eindstand', 'game')}${record('📉', 'Meeste minpunten in een potje', 'gameMinus', (v) => `−${fmt(v)}`)}
+      ${record('💀', 'Meeste doodskoppen in een beurt', 'turnSkulls')}${record('☠️', 'Meeste doodskoppen in een potje', 'gameSkulls')}${record('🚀', 'Grootste inhaalrace', 'comeback')}
+      ${record('🥇', 'Grootste voorsprong', 'margin')}${record('⚡', 'Snelste winst', 'fastest', (v) => `${v} ${v === 1 ? 'ronde' : 'rondes'}`)}</div></section>
+    <section class="panel"><h2>Titels</h2><div class="awards">
+      ${award('🏴‍☠️', 'Piratenkoning: hoogste winstpercentage', (s) => s.wins / s.games, pct)}
+      ${award('🪦', 'Pechvogel: het vaakst af', (s) => s.busts / s.turns, (v) => `${pct(v)} van de beurten`)}
+      ${award('🧘', 'IJskoud: het minst vaak af', (s) => s.busts / s.turns, (v) => `${pct(v)} van de beurten`, true)}
+      ${award('🏝️', 'Schrik van de zee: schade per potje', (s) => s.damage / s.games, fmt)}
+      ${award('⛵', 'Beste kapitein: zeeslagen gewonnen', (s) => (s.shipTries ? s.shipWins / s.shipTries : NaN), pct)}
+      ${award('🧰', 'Volle schatkisten', (s) => s.fullChests, fmt)}
+      ${award('🌧️', 'Langste pechreeks', (s) => s.bustStreak, (v) => `${v} op rij af`)}
+      ${award('🍀', 'Langste geluksreeks', (s) => s.safeStreak, (v) => `${v} beurten niet af`)}</div></section>
+    <div class="seg" role="group" aria-label="Weergave"><button data-act="norm" data-v="1" data-key="n1" aria-pressed="${perGame}">Gemiddeld per potje</button><button data-act="norm" data-v="" data-key="n0" aria-pressed="${!perGame}">Totaal</button></div>
+    ${metric('Punten', 'points')}${metric('Minpunten', 'minus')}<p class="muted">Minpunten zijn verloren zeeslagen, verbroken vrede en wat je kwijtraakt door andermans Doodskopeiland.</p>
+    ${metric('Doodskoppen gegooid', 'skulls', '', 1)}${metric('Keren af', 'busts', '', 1)}
+    <section class="panel"><h2>Gemiddeld spelverloop</h2><p class="muted">Gemiddelde stand na elke ronde.</p>
+      <div class="chips">${st.map((s) => `<button class="chip" data-act="curve" data-v="${s.id}" data-key="cv-${s.id}" aria-pressed="${curvePlayers.includes(s.id)}">${dot(s.p)}${esc(s.p.name)}</button>`).join('')}</div>
+      ${lineChart(st.filter((s) => curvePlayers.includes(s.id)).map((s) => ({ name: s.p.name, color: s.p.color, values: averageCurve(s.curves) })), 'Gemiddelde stand per ronde, per speler')}</section>
+    <section class="panel"><h2>Wie trekt welke kaart?</h2><ul class="list">${st.map((s) => { const top = Math.max(...Object.values(s.cards), 0); const fav = Object.keys(s.cards).filter((c) => s.cards[c] === top); return `<li>${dot(s.p)}<b class="grow">${esc(s.p.name)}</b><span>${top ? `${fav.slice(0, 2).map((c) => `${CARDS[c].icon} ${CARDS[c].name}`).join(' en ')}${fav.length > 2 ? ` +${fav.length - 2}` : ''} <span class="muted">${top}×</span>` : '–'}</span></li>`; }).join('')}</ul>
+      <details class="table-view"><summary>Alle kaarten, in % van de beurten</summary><div class="scroll"><table><tr><th>Kaart</th>${st.map((s) => `<th>${esc(s.p.name)}</th>`).join('')}</tr>
+      ${cardKeys.map((c) => `<tr><th>${CARDS[c].name}</th>${st.map((s) => { const n = s.cards[c] || 0; return `<td class="${n && n === Math.max(...Object.values(s.cards)) ? 'top' : ''}">${s.turns ? pct(n / s.turns) : '–'}</td>`; }).join('')}</tr>`).join('')}</table></div></details></section>
+    <section class="panel"><h2>Per speler</h2><div class="scroll"><table><tr><th>Speler</th><th>Potjes</th><th>Winst</th><th>Gem. eindstand</th><th>Punten per beurt</th><th>Beste beurt</th><th>Beste potje</th><th>Slechtste potje</th><th>💀 per beurt</th><th>Af</th><th>Eiland</th></tr>
+      ${st.sort((a, b) => b.wins / b.games - a.wins / a.games).map((s) => `<tr><td>${esc(s.p.name)}</td><td>${s.games}</td><td>${pct(s.wins / s.games)}</td><td>${fmt(s.points / s.games)}</td><td>${s.turns ? fmt(s.earned / s.turns) : '–'}</td><td>${fmt(s.bestTurn)}</td><td>${fmt(s.bestGame)}</td><td>${fmt(s.worstGame)}</td><td>${s.turns ? dec(s.skulls / s.turns) : '–'}</td><td>${s.turns ? pct(s.busts / s.turns) : '–'}</td><td>${s.islands}</td></tr>`).join('')}</table></div></section>`;
+}
+
+// ---------- competitie ----------
+function viewComp() {
+  const comps = [...S().competitions].sort((a, b) => a.archived - b.archived || b.created_at.localeCompare(a.created_at));
+  if (!comps.some((c) => c.id === compId)) compId = comps[0]?.id || '';
+  const c = comps.find((x) => x.id === compId);
+  const add = '<button class="btn wide" data-act="new-comp">Nieuwe competitie</button>';
+  if (!c) return `<section class="panel"><h2>Competitie</h2><p>Maak een competitie en koppel er potjes aan. Iedereen kan meedoen, ook als niet iedereen er altijd bij is: de stand telt per potje.</p>${add.replace('btn wide', 'btn main wide')}</section>`;
+  const results = finishedGames(S(), { competition: c.id });
+  const table = competition(playerStats(results));
+  return `<section class="panel"><label class="field">Competitie<select data-change="comp">${comps.map((x) => `<option value="${x.id}" ${x.id === c.id ? 'selected' : ''}>${esc(x.name)}${x.archived ? ' (afgesloten)' : ''}</option>`).join('')}</select></label>
+    <div class="row"><button class="btn small" data-act="rename-comp">Naam wijzigen</button><button class="btn small" data-act="close-comp">${c.archived ? 'Heropenen' : 'Afsluiten'}</button></div></section>
+    <section class="panel"><div class="row"><h2 class="grow">Stand</h2><span class="muted">${results.length} ${results.length === 1 ? 'potje' : 'potjes'}</span></div>
+    ${table.length ? `<div class="scroll"><table><tr><th>#</th><th style="text-align:left">Speler</th><th>Score</th><th>Potjes</th><th>Winst</th><th>Gem. klassering</th><th>Gem. punten</th></tr>
+      ${table.map((s, i) => `<tr><td>${['🥇', '🥈', '🥉'][i] || i + 1}</td><td style="text-align:left"><b>${esc(player(s.id).name)}</b></td><td class="top">${dec(s.rating)}</td><td>${s.games}</td><td>${Math.round(s.winRate * 100)}%</td><td>${dec(s.avgPlacement)}</td><td>${fmt(s.avgPoints)}</td></tr>`).join('')}</table></div>`
+      : '<p class="muted">Nog geen potjes in deze competitie. Kies hem bij het starten van een nieuw potje.</p>'}</section>
+    <section class="panel"><h2>Zo telt de score</h2><p>Per potje krijg je 0 tot 100: het percentage tegenstanders dat je voorbleef. Winnen is altijd 100, laatste worden 0, met hoeveel spelers je ook bent.</p>
+    <p>De score is het gemiddelde per potje. Vaker spelen levert dus geen voordeel op. Iedereen begint met ${PRIOR_GAMES} neutrale potjes van 50, zodat één gelukkige winst je niet meteen bovenaan zet. Hoe meer je speelt, hoe minder die meetellen.</p></section>${add}`;
+}
+
+// ---------- instellingen ----------
+function viewGroup() {
+  const s = settings();
+  const rules = s.rules[s.variant];
+  const num = (key, label, step = 100) => `<label class="field">${label}<input type="number" inputmode="numeric" min="0" max="100000" step="${step}" data-change="rule-num" data-v="${key}" value="${rules[key]}"></label>`;
+  const link = store.ref.code ? inviteLink() : '';
+  return `<section class="panel"><h2>Spelversie</h2><div class="seg" role="group" aria-label="Spelversie">${Object.entries(VARIANTS).map(([v, l]) => `<button data-act="variant" data-v="${v}" data-key="v-${v}" aria-pressed="${s.variant === v}">${l}</button>`).join('')}</div>
+    <p class="muted">Dit is de standaard voor nieuwe potjes. Bestaande potjes houden de regels waarmee ze begonnen.</p>
+    ${num('target', 'Punten om te winnen', 500)}
+    <label class="check"><input type="checkbox" data-change="rule-bool" data-v="negative" ${rules.negative ? 'checked' : ''}>Totaalscore mag onder nul komen</label>
+    ${s.variant === 'new' ? `<h3>Speciale kaarten in jullie doos</h3>${SPECIAL_CARDS.map((c) => `<label class="check"><input type="checkbox" data-change="rule-card" data-v="${c}" ${rules.special.includes(c) ? 'checked' : ''}><span>${CARDS[c].icon} ${CARDS[c].name}</span></label>`).join('')}
+      ${num('peacePenalty', 'Vrede: minpunten per sabel')}${num('zombiePoints', 'Zombie-aanval: punten')}
+      <label class="check"><input type="checkbox" data-change="rule-bool" data-v="shipwreckBust" ${rules.shipwreckBust ? 'checked' : ''}>Schipbreuk: met 3 doodskoppen ben je af</label>
+      <p class="muted">Controleer deze waarden met jullie eigen spelregels; edities verschillen.</p>` : ''}</section>
+    <section class="panel"><h2>Spelers</h2><ul class="list">${[...S().players].sort((a, b) => a.archived - b.archived).map((p) => `<li>${dot(p)}<span class="grow">${esc(p.name)}${p.archived ? ' <span class="muted">(speelt niet meer mee)</span>' : ''}</span><button class="btn small" data-act="edit-player" data-v="${p.id}">Wijzigen</button></li>`).join('') || '<li class="muted">Nog geen spelers.</li>'}</ul>
+    <button class="btn wide" data-act="add-player">Speler toevoegen</button></section>
+    <section class="panel"><h2>Groep delen</h2>${store.ref.code ? `<p>Iedereen met deze code kan alles zien en invullen.</p><p class="code">${store.ref.code.match(/.{1,4}/g).join('-')}</p>
+      <button class="btn main wide" data-act="share" data-v="${esc(link)}">Uitnodiging delen</button><button class="btn wide" data-act="rotate">Nieuwe code maken</button>`
+      : db.cloudEnabled ? '<p>Deze groep staat alleen op dit toestel. Zet hem online om samen te spelen; alle potjes gaan mee.</p><button class="btn main wide" data-act="go-cloud">Groep online zetten</button>'
+        : '<p class="muted">Deze groep staat alleen op dit toestel. Delen is nog niet ingesteld (zie README).</p>'}</section>
+    <section class="panel"><h2>Groepen</h2>${groupList()}<div class="row"><button class="btn" data-act="rename-group">Naam wijzigen</button><button class="btn" data-act="add-group">Andere groep</button><button class="btn danger" data-act="leave">${store.ref.code ? 'Groep verlaten' : 'Groep wissen'}</button></div></section>
+    <section class="panel"><h2>Over je gegevens</h2><p class="muted">Gedeelde groepen staan in een Supabase-database en zijn alleen te openen met de groepscode. Een scanfoto gaat naar Claude (Anthropic) om de stenen te lezen; de app bewaart de foto niet.</p></section>`;
+}
+const inviteLink = () => `${location.origin}${location.pathname}#join=${store.ref.code}`;
+
+const saveSettings = (change) => run(() => {
+  const s = settings();
+  change(s);
+  return store.push('group', { name: S().group.name, settings: s });
+});
+const freeColor = () => {
+  const used = S().players.map((p) => p.color);
+  return [0, 1, 2, 3, 4, 5, 6, 7].sort((a, b) => used.filter((c) => c === a).length - used.filter((c) => c === b).length || a - b)[0];
+};
+async function addPlayer(raw) {
+  const name = raw.trim();
+  if (!name) return null;
+  if (S().players.some((p) => p.name.toLowerCase() === name.toLowerCase())) { toast(`${name} bestaat al.`); return null; }
+  const p = { id: crypto.randomUUID(), name, color: freeColor(), archived: false };
+  return (await run(() => store.push('player', p))) ? p : null;
+}
+async function openGroup(ref) {
+  db.selectGroup(ref);
+  store = new db.Store(ref);
+  gameId = setup = draft = curvePlayers = null;
+  filter = { competition: '', variant: '' };
+  tab = 'play';
+  render();
+  await poll();
+}
+const startSetup = (ids = [], from = null) => {
+  setup = { players: ids, variant: from?.variant || settings().variant, competition: from ? from.competition_id || '' : S().competitions.filter((c) => !c.archived).at(-1)?.id || '' };
+  tab = 'play';
+};
+const game = () => S().games.find((g) => g.id === gameId);
+
+// ---------- acties ----------
+const actions = {
+  tab(v) { if (tab === v && v === 'play') gameId = setup = null; tab = v; render(); scrollTo(0, 0); },
+  async create(v) {
+    const name = $('new-name').value.trim();
+    if (!name) return toast('Geef de groep eerst een naam.');
+    let ref;
+    if (await run(async () => { ref = await db.createGroup(name, v === 'cloud'); })) openGroup(ref);
+  },
+  async join() {
+    let ref;
+    const code = $('join-code').value;
+    if (await run(async () => { ref = await db.joinGroup(code); })) openGroup(ref);
+  },
+  'open-group'(v) { const g = db.listGroups().find((x) => db.refId(x) === v); if (g) openGroup(g); },
+  'add-group'() { store = null; render(); scrollTo(0, 0); },
+  async leave() {
+    const cloud = store.ref.code;
+    if (!(await confirmBox(cloud ? 'Groep verlaten?' : 'Groep wissen?', cloud ? 'De groep blijft bestaan voor de anderen. Bewaar de code als je later terug wilt.' : 'Alle potjes op dit toestel worden definitief gewist.', cloud ? 'Verlaten' : 'Wissen'))) return;
+    db.forgetGroup(store.ref);
+    const next = db.currentGroup();
+    if (next) openGroup(next); else { store = null; render(); }
+  },
+  async 'rename-group'() {
+    const f = await ask(`<h2>Groep hernoemen</h2><label class="field">Naam<input type="text" name="name" maxlength="60" required value="${esc(S().group.name)}"></label>`);
+    const name = f?.get('name').trim();
+    if (name) run(() => store.push('group', { ...S().group, name }));
+  },
+  async share(link) {
+    const text = `Doe mee met ${S().group.name} op Bommen & Granaten`;
+    try {
+      if (navigator.share) await navigator.share({ text, url: link });
+      else { await navigator.clipboard.writeText(link); toast('Link gekopieerd.'); }
+    } catch (e) { if (e.name !== 'AbortError') toast('Delen lukte niet. Geef de code hierboven door.'); }
+  },
+  async rotate() {
+    if (await confirmBox('Nieuwe code maken?', 'De oude code en link werken daarna niet meer. Iedereen moet opnieuw meedoen met de nieuwe code.', 'Nieuwe code')) run(() => store.rotateCode());
+  },
+  async 'go-cloud'() {
+    let ref;
+    toast('Groep wordt online gezet…');
+    if (await run(async () => { ref = await store.shareLocal(); })) { await openGroup(ref); tab = 'group'; render(); toast('De groep staat online. Deel de code met de anderen.'); }
+  },
+
+  'new-game'() { startSetup(); render(); },
+  'cancel-setup'() { setup = null; render(); },
+  pick(v) {
+    if (setup.players.includes(v)) setup.players = setup.players.filter((p) => p !== v);
+    else if (setup.players.length < 10) setup.players.push(v);
+    render();
+  },
+  async 'quick-player'() {
+    const p = await addPlayer($('quick-player').value);
+    if (p) { if (setup.players.length < 10) setup.players.push(p.id); render(); $('quick-player')?.focus(); }
+  },
+  'setup-variant'(v) { setup.variant = v; render(); },
+  async 'start-game'() {
+    const g = { id: crypto.randomUUID(), competition_id: setup.competition || null, variant: setup.variant, rules: settings().rules[setup.variant],
+      player_ids: [...setup.players], status: 'active', started_at: new Date().toISOString() };
+    if (await run(() => store.push('game', g))) { setup = null; draft = null; gameId = g.id; render(); scrollTo(0, 0); }
+  },
+  rematch() {
+    const g = game();
+    // De volgende speler begint, zodat niet steeds dezelfde persoon start.
+    startSetup([...g.player_ids.slice(1), g.player_ids[0]].filter((id) => !player(id).archived), g);
+    render(); scrollTo(0, 0);
+  },
+  'open-game'(v) { gameId = v; draft = null; render(); scrollTo(0, 0); },
+  back() { gameId = draft = null; render(); },
+  async 'stop-game'() {
+    if (!turnsOf(gameId).length) return toast('Er is nog geen beurt gespeeld.');
+    if (await confirmBox('Potje beëindigen?', 'De speler met de meeste punten wint en het potje telt mee in de statistieken.', 'Beëindigen')) run(() => store.push('game', { ...game(), status: 'finished' }));
+  },
+  async 'delete-game'() {
+    if (!(await confirmBox('Potje verwijderen?', 'Het potje verdwijnt voor iedereen, ook uit de statistieken en competitie.', 'Verwijderen'))) return;
+    if (await run(() => store.push('game', { ...game(), deleted: true }))) { gameId = null; render(); }
+  },
+
+  card(v) { draft.card = v; render(); },
+  die(v, el) {
+    const map = draft[el.dataset.w];
+    const n = map[v] + Number(el.dataset.d);
+    const room = el.dataset.w === 'saved' ? n <= draft.dice[v] : countDice(draft.dice) < 8;
+    if (n < 0 || (el.dataset.d === '1' && !room)) return;
+    map[v] = n;
+    if (el.dataset.w === 'dice') draft.saved[v] = Math.min(draft.saved[v], n);
+    render();
+  },
+  island(v) { draft.island = Boolean(v); render(); },
+  clear() { draft = null; render(); },
+  'edit-turn'(v) { const t = turnsOf(gameId).find((x) => x.id === v); draft = newDraft(game(), t.seq, t); render(); $('turn').scrollIntoView(); },
+  'cancel-edit'() { draft = null; render(); },
+  async 'save-turn'() {
+    if (turnProblem(draft)) return;
+    const turns = turnsOf(gameId);
+    const old = turns.find((t) => t.id === draft.editId);
+    const t = {
+      id: old?.id || crypto.randomUUID(), game_id: gameId, seq: draft.seq, player_id: old?.player_id || replay(game(), turns).nextPlayer,
+      card: draft.card, dice: { ...draft.dice }, saved: savedMatters(draft) ? { ...draft.saved } : null,
+      island: islandPossible(draft) ? draft.island : null, scanned: draft.scanned, created_at: old?.created_at || new Date().toISOString(),
+    };
+    if (await run(() => store.push('turn', t))) { draft = null; render(); scrollTo(0, 0); }
+  },
+  async undo() {
+    const g = game();
+    const last = turnsOf(gameId).at(-1);
+    if (!last || !(await confirmBox('Laatste beurt wissen?', `De beurt van ${player(last.player_id).name} wordt gewist.`, 'Wissen'))) return;
+    run(async () => {
+      await store.push('turn', { ...last, deleted: true });
+      if (g.status === 'finished') await store.push('game', { ...g, status: 'active' });
+      draft = null;
+    });
+  },
+  scan() { scanDialog(); },
+
+  norm(v) { perGame = Boolean(v); render(); },
+  curve(v) {
+    if (curvePlayers.includes(v)) curvePlayers = curvePlayers.filter((p) => p !== v);
+    else if (curvePlayers.length < 8) curvePlayers = [...curvePlayers, v];
+    render();
+  },
+
+  async 'new-comp'() {
+    const f = await ask('<h2>Nieuwe competitie</h2><label class="field">Naam<input type="text" name="name" maxlength="60" required placeholder="Bijv. Zomer 2027"></label>', 'Maken');
+    const name = f?.get('name').trim();
+    if (!name) return;
+    const c = { id: crypto.randomUUID(), name, archived: false, created_at: new Date().toISOString() };
+    if (await run(() => store.push('competition', c))) { compId = c.id; render(); }
+  },
+  async 'rename-comp'() {
+    const c = S().competitions.find((x) => x.id === compId);
+    const f = await ask(`<h2>Competitie hernoemen</h2><label class="field">Naam<input type="text" name="name" maxlength="60" required value="${esc(c.name)}"></label>`);
+    const name = f?.get('name').trim();
+    if (name) run(() => store.push('competition', { ...c, name }));
+  },
+  'close-comp'() { const c = S().competitions.find((x) => x.id === compId); run(() => store.push('competition', { ...c, archived: !c.archived })); },
+
+  variant(v) { saveSettings((s) => { s.variant = v; }); },
+  async 'add-player'() {
+    const f = await ask('<h2>Speler toevoegen</h2><label class="field">Naam<input type="text" name="name" maxlength="30" required></label>', 'Toevoegen');
+    if (f) addPlayer(f.get('name'));
+  },
+  async 'edit-player'(v) {
+    const p = player(v);
+    const f = await ask(`<h2>Speler wijzigen</h2><label class="field">Naam<input type="text" name="name" maxlength="30" required value="${esc(p.name)}"></label>
+      <label class="check"><input type="checkbox" name="archived" ${p.archived ? 'checked' : ''}>Speelt niet meer mee (statistieken blijven)</label>`);
+    const name = f?.get('name').trim();
+    if (name) run(() => store.push('player', { ...p, name, archived: f.has('archived') }));
+  },
+};
+
+const changes = {
+  'setup-comp'(el) { setup.competition = el.value; },
+  'f-comp'(el) { filter.competition = el.value; curvePlayers = null; render(); },
+  'f-variant'(el) { filter.variant = el.value; curvePlayers = null; render(); },
+  comp(el) { compId = el.value; render(); },
+  'rule-num'(el) {
+    const n = Math.round(Number(el.value));
+    const key = el.dataset.v;
+    if (!Number.isFinite(n) || n < (key === 'target' ? 500 : 0) || n > 100000) { toast('Dat getal kan niet.'); return render(); }
+    saveSettings((s) => { s.rules[s.variant][key] = n; });
+  },
+  'rule-bool'(el) { const on = el.checked; saveSettings((s) => { s.rules[s.variant][el.dataset.v] = on; }); },
+  'rule-card'(el) {
+    const on = el.checked;
+    saveSettings((s) => { const r = s.rules[s.variant]; r.special = SPECIAL_CARDS.filter((c) => (c === el.dataset.v ? on : r.special.includes(c))); });
+  },
+};
+
+// ---------- scannen ----------
+async function scanDialog() {
+  if (!store.ref.code) {
+    return toast(db.cloudEnabled ? 'Scannen werkt alleen in een gedeelde groep. Zet deze groep online bij Instellingen.' : 'Scannen werkt pas als de database en API-sleutel zijn ingesteld (zie README).');
+  }
+  const d = $('dialog');
+  const target = draft;
+  let stop = null;
+  d.className = 'camera';
+  d.innerHTML = `<div class="body"><video playsinline muted></video><div class="bar"><p role="status">Leg de 8 stenen los van elkaar naast de kaart en fotografeer van bovenaf.</p>
+    <div class="row"><button class="btn" data-x="close">Sluiten</button><button class="shutter" aria-label="Foto maken" disabled></button><label class="btn">Kies foto<input type="file" accept="image/*" capture="environment" hidden></label></div></div></div>`;
+  const video = d.querySelector('video'), status = d.querySelector('p'), shutter = d.querySelector('.shutter'), file = d.querySelector('input');
+  let open = true;
+  d.addEventListener('close', () => { open = false; stop?.(); d.className = ''; d.innerHTML = ''; }, { once: true });
+  d.querySelector('[data-x=close]').onclick = () => d.close();
+  d.showModal();
+
+  const send = async (getImage) => {
+    shutter.disabled = file.disabled = true;
+    video.pause();
+    status.textContent = 'Stenen en kaart worden gelezen…';
+    try {
+      const out = await recognise(store.ref.code, await getImage(), cardsFor(game().rules));
+      if (!open) return;
+      d.close();
+      // Ondertussen kan iemand anders deze beurt al hebben opgeslagen.
+      if (draft !== target) return toast('Deze beurt is al door iemand anders ingevoerd.');
+      Object.assign(draft, { dice: { ...emptyDice(), ...out.dice }, saved: { ...emptyDice(), ...out.saved, skull: 0 }, island: null, scanned: true });
+      if (out.card) draft.card = out.card;
+      for (const k of SYMBOL_KEYS) draft.saved[k] = Math.min(draft.saved[k], draft.dice[k]);
+      render();
+      $('turn')?.scrollIntoView();
+      const n = countDice(draft.dice);
+      toast(n !== 8 ? `${n} van de 8 stenen herkend. Vul de rest aan.` : !out.card ? 'Kaart niet herkend. Kies hem hieronder.' : out.uncertain ? 'Gelukt, maar niet alles was goed te zien. Controleer het even.' : 'Gelezen! Controleer en sla op.');
+    } catch (e) {
+      if (!open) return;
+      status.textContent = e.message;
+      file.disabled = false;
+      if (stop) { shutter.disabled = false; video.play().catch(() => {}); }
+    }
+  };
+  shutter.onclick = () => send(async () => toJpeg(video, video.videoWidth, video.videoHeight));
+  file.onchange = () => { if (file.files[0]) send(() => fileToJpeg(file.files[0])); };
+  try {
+    const s = await openCamera(video);
+    if (!open) return s();
+    stop = s;
+    shutter.disabled = false;
+  } catch { if (open) status.textContent = 'Geen toegang tot de camera. Tik op “Kies foto” om een foto te maken of te kiezen.'; }
+}
+
+// ---------- gebeurtenissen en synchronisatie ----------
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (el && !el.disabled) actions[el.dataset.act]?.(el.dataset.v, el);
+});
+document.addEventListener('change', (e) => { const k = e.target.dataset?.change; if (k) changes[k](e.target); });
+$('view').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  if (e.target.id === 'quick-player') actions['quick-player']();
+  if (e.target.id === 'join-code') actions.join();
+});
+
+let lastError = null;
+async function poll() {
+  if (!store?.ref.code || document.hidden || busy) return;
+  const s = store;
+  try {
+    const changed = await s.sync();
+    lastError = null;
+    // Niet hertekenen terwijl iemand typt; dat komt bij de volgende wijziging.
+    if (s === store && changed && !['INPUT', 'SELECT'].includes(document.activeElement?.tagName)) render();
+  } catch (e) {
+    if (s === store && lastError !== e.code) { lastError = e.code; toast(e.message); }
+  }
+}
+setInterval(poll, 4000);
+document.addEventListener('visibilitychange', poll);
+
+async function handleInvite() {
+  const m = /^#join=(.+)$/.exec(location.hash);
+  if (!m) return false;
+  history.replaceState(null, '', location.pathname);
+  if (!db.cloudEnabled) { toast('Delen is in deze app nog niet ingesteld.'); return false; }
+  let ref;
+  if (await run(async () => { ref = await db.joinGroup(decodeURIComponent(m[1])); })) { await openGroup(ref); return true; }
+  return false;
+}
+addEventListener('hashchange', handleInvite);
+
+chartHover($('view'));
+if (!(await handleInvite())) {
+  const g = db.currentGroup();
+  if (g) openGroup(g); else render();
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
