@@ -1,5 +1,7 @@
 // Spelregels van 1000 Bommen & Granaten. Puur rekenwerk, geen DOM of netwerk.
 // icon is kant-en-klare SVG-tekst.
+import { replaySheet } from './sheet.js';
+
 import { dieIcon, cardIcon } from './icons.js';
 
 export const SYMBOLS = {
@@ -186,6 +188,7 @@ export function scoreTurn(t, rules, playerCount) {
  * niemand meer boven het doel (door Doodskopeiland), dan gaat het spel door.
  */
 export function replay(game, turns) {
+  if (game.rules.sheet) return replaySheet(game); // met de hand bijgehouden, zonder kaarten en stenen
   const ids = game.player_ids;
   const rules = game.rules;
   const totals = Object.fromEntries(ids.map((p) => [p, 0]));

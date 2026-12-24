@@ -2,10 +2,11 @@ import {
   SYMBOLS, SYMBOL_KEYS, CARDS, SPECIAL_CARDS, VARIANTS, cardsFor, emptyDice, countDice, mergeSettings,
   askIsland, savedMatters, turnProblem, scoreTurn, replay,
 } from './rules.js';
-import { finishedGames, playerStats, averageCurve, competition, records, PRIOR_GAMES } from './stats.js';
+import { finishedGames, playerStats, averageCurve, competition, records, onPaper, PRIOR_GAMES } from './stats.js';
 import * as db from './store.js';
 import { play, unlock, muted, setMuted } from './sound.js';
 import { showFinale } from './finale.js';
+import { paperGame } from './paper.js';
 import { openCamera, capture, watch, thumb, cardReader } from './scan.js';
 import { SPRITE, ui } from './icons.js';
 import { nameDie, nameCard, readCard, prepare, classify, encode, safeGroup, isBack } from './vision.js';
@@ -146,6 +147,7 @@ const groupList = () => `<ul class="list">${db.listGroups().map((g) => `<li><but
 
 // ---------- spelen ----------
 function viewPlay() {
+  if (paper.active()) return paper.view();
   if (setup) return viewSetup();
   const game = S().games.find((g) => g.id === gameId);
   if (game) return viewGame(game);
@@ -153,11 +155,12 @@ function viewPlay() {
   const item = (g) => {
     const r = replay(g, turnsOf(g.id));
     return { g, done: r.finished, html: `<li><button class="link" data-act="open-game" data-v="${g.id}"><b>${esc(names(g.player_ids))}</b><br>
-      <span class="muted">${r.finished ? (r.winners.length ? `${ui('trophy')} ${esc(names(r.winners))} met ${fmt(r.totals[r.winners[0]])}` : '') : `Ronde ${r.round}`} · ${day(g.started_at)} · ${VARIANTS[g.variant]}</span></button></li>` };
+      <span class="muted">${r.finished ? (r.winners.length ? `${ui('trophy')} ${esc(names(r.winners))} met ${fmt(r.totals[r.winners[0]])}` : '') : `Ronde ${r.round}`} · ${day(g.started_at)} · ${VARIANTS[g.variant]}${g.rules.sheet ? ` · ${ui('note')} van papier` : ''}</span></button></li>` };
   };
   const items = games.map(item);
   const open = items.filter((i) => !i.done), done = items.filter((i) => i.done);
   return `<button class="btn main big wide" data-act="new-game">${ui('play')} Nieuw potje</button>
+    <button class="btn wide" data-act="new-paper">${ui('note')} Handgeschreven potje invoeren</button>
     ${open.length ? `<section class="panel"><h2>Bezig</h2><ul class="list">${open.map((i) => i.html).join('')}</ul></section>` : ''}
     <section class="panel"><h2>Gespeeld</h2>${done.length ? `<ul class="list">${done.map((i) => i.html).join('')}</ul>` : '<p class="muted">Nog geen potjes uitgespeeld.</p>'}</section>`;
 }
@@ -182,6 +185,15 @@ function viewSetup() {
     <label class="field">Competitie<select data-change="setup-comp"><option value="">Geen (vriendschappelijk)</option>${comps.map((c) => `<option value="${c.id}" ${setup.competition === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></section>
     <div class="row"><button class="btn" data-act="cancel-setup">Annuleren</button>
     <button class="btn main big grow" data-act="start-game" ${setup.players.length < 2 ? 'disabled' : ''}>Start potje</button></div>`;
+}
+
+/** Beurten van een handgeschreven potje: alleen wat er uit het blad volgt. */
+function paperTurns(game, r) {
+  const what = { island: 'golfje: minpunten voor de anderen', bust: 'af', skip: 'niet opgeschreven', shipFail: 'punten verloren', score: '' };
+  return `<section class="panel"><div class="row"><h2 class="grow">Beurten</h2><button class="btn small" data-act="edit-paper">Blad aanpassen</button></div>
+    <p class="muted">${ui('note')} Ingevoerd van een handgeschreven scoreblad.</p>
+    <ul class="list">${r.steps.map((s, i) => `<li>${dot(player(s.turn.player_id))}<span class="grow"><b>${esc(player(s.turn.player_id).name)}</b> <span class="muted">ronde ${Math.floor(i / game.player_ids.length) + 1}${what[s.result.outcome] ? `, ${what[s.result.outcome]}` : ''}</span></span>
+      <span>${s.result.others ? `<small class="muted">anderen</small> ${signed(s.result.others)}` : signed(s.deltas[s.turn.player_id])}</span></li>`).reverse().join('')}</ul></section>`;
 }
 
 function newDraft(game, seq, turn = null) {
@@ -211,7 +223,7 @@ function viewGame(game) {
       ${r.finalRound ? `<p class="note final">${r.finalRound.last ? `${esc(player(r.finalRound.by).name)} haalde als eerste het doel, maar is ingehaald en mag nog één keer gooien.` : `Laatste ronde! ${esc(player(r.finalRound.by).name)} heeft het doel gehaald. Nog ${r.finalRound.left} ${r.finalRound.left === 1 ? 'beurt' : 'beurten'}.`}</p>` : ''}</section>
     ${draft ? viewTurn(game, current) : ''}
     ${r.steps.length >= game.player_ids.length ? `<section class="panel"><h2>Verloop</h2>${lineChart(curves, 'Stand per ronde')}</section>` : ''}
-    ${r.steps.length ? `<section class="panel"><div class="row"><h2 class="grow">Beurten</h2><button class="btn small" data-act="undo">Laatste wissen</button></div>
+    ${game.rules.sheet ? paperTurns(game, r) : r.steps.length ? `<section class="panel"><div class="row"><h2 class="grow">Beurten</h2><button class="btn small" data-act="undo">Laatste wissen</button></div>
       <ul class="list">${[...r.steps].reverse().map((s) => `<li>${dot(player(s.turn.player_id))}<button class="link" data-act="edit-turn" data-v="${s.turn.id}" aria-label="Beurt van ${esc(player(s.turn.player_id).name)} aanpassen"><b>${esc(player(s.turn.player_id).name)}</b> <span class="muted">${esc(CARDS[s.turn.card]?.name)}</span><br><span class="rolled">${SYMBOL_KEYS.map((k) => SYMBOLS[k].icon.repeat(s.turn.dice[k] || 0)).join('')}</span></button>
         <span>${s.result.others ? `<small class="muted">anderen</small> ${signed(s.result.others)}` : signed(s.deltas[s.turn.player_id])}</span></li>`).join('')}</ul></section>` : ''}
     <div class="row">${r.finished ? '' : '<button class="btn small" data-act="stop-game">Potje nu beëindigen</button>'}<button class="btn small danger" data-act="delete-game">Potje verwijderen</button></div>`;
@@ -263,7 +275,8 @@ function viewStats() {
 
   const st = playerStats(results).map((s) => ({ ...s, p: player(s.id) }));
   const rec = records(results);
-  const metric = (title, total, unit = '', decimals = 0) => `<section class="panel"><h2>${title}</h2>${bars(st.map((s) => ({ p: s.p, v: perGame ? s[total] / s.games : s[total] })), (v) => (perGame ? dec(v, decimals) : fmt(v)) + unit)}</section>`;
+  // full: alleen potjes waarvan kaarten en stenen bekend zijn, dus geen handgeschreven potjes.
+  const metric = (title, total, unit = '', decimals = 0, per = 'games') => !st.some((s) => s[per]) ? '' : `<section class="panel"><h2>${title}</h2>${bars(st.filter((s) => s[per]).map((s) => ({ p: s.p, v: perGame ? s[total] / s[per] : s[total] })), (v) => (perGame ? dec(v, decimals) : fmt(v)) + unit)}</section>`;
   const award = (icon, title, value, fmtValue, min = false) => {
     const list = st.map((s) => ({ p: s.p, v: value(s) })).filter((x) => Number.isFinite(x.v) && (min || x.v > 0));
     if (!list.length) return '';
@@ -275,7 +288,9 @@ function viewStats() {
   curvePlayers ??= st.slice(0, 4).map((s) => s.id);
   const pct = (v) => `${Math.round(v * 100)}%`;
 
+  const written = results.filter(onPaper).length;
   return `${filters}
+    ${written ? `<p class="muted">${ui('note')} ${written} van de ${results.length} ${results.length === 1 ? 'potje komt' : 'potjes komen'} van papier. Die tellen mee voor eindscores, minpunten, reeksen en het spelverloop, niet voor kaarten, dobbelstenen en losse beurten.</p>` : ''}
     <section class="panel"><h2>Records</h2><div class="awards">
       ${record(SYMBOLS.coin.icon, 'Beste beurt', 'turn')}${record('crown', 'Hoogste eindstand', 'game')}${record('down', 'Meeste minpunten in een potje', 'gameMinus', (v) => `−${fmt(v)}`)}
       ${record(SYMBOLS.skull.icon, 'Meeste doodskoppen in een beurt', 'turnSkulls')}${record(SYMBOLS.skull.icon, 'Meeste doodskoppen in een potje', 'gameSkulls')}${record('up', 'Grootste inhaalrace', 'comeback')}
@@ -284,23 +299,23 @@ function viewStats() {
       ${award(CARDS.pirate.icon, 'Piratenkoning: hoogste winstpercentage', (s) => s.wins / s.games, pct)}
       ${award('grave', 'Pechvogel: het vaakst af', (s) => s.busts / s.turns, (v) => `${pct(v)} van de beurten`)}
       ${award('shield', 'IJskoud: het minst vaak af', (s) => s.busts / s.turns, (v) => `${pct(v)} van de beurten`, true)}
-      ${award('island', 'Schrik van de zee: schade per potje', (s) => s.damage / s.games, fmt)}
+      ${award('island', 'Schrik van de zee: schade per potje', (s) => s.damage / s.full, fmt)}
       ${award('wheel', 'Beste kapitein: zeeslagen gewonnen', (s) => (s.shipTries ? s.shipWins / s.shipTries : NaN), pct)}
       ${award(CARDS.chest.icon, 'Volle schatkisten', (s) => s.fullChests, fmt)}
       ${award('rain', 'Langste pechreeks', (s) => s.bustStreak, (v) => `${v} op rij af`)}
       ${award('clover', 'Langste geluksreeks', (s) => s.safeStreak, (v) => `${v} beurten niet af`)}</div></section>
     ${last ? '' : `<div class="seg" role="group" aria-label="Weergave"><button data-act="norm" data-v="1" data-key="n1" aria-pressed="${perGame}">Gemiddeld per potje</button><button data-act="norm" data-v="" data-key="n0" aria-pressed="${!perGame}">Totaal</button></div>`}
     ${metric('Punten', 'points')}${metric('Minpunten', 'minus')}<p class="muted">Minpunten zijn verloren zeeslagen, verbroken vrede en wat je kwijtraakt door andermans Doodskopeiland.</p>
-    ${metric('Doodskoppen gegooid', 'skulls', '', 1)}${metric('Keren af', 'busts', '', 1)}
+    ${metric('Doodskoppen gegooid', 'skulls', '', 1, 'full')}${metric('Keren af', 'busts', '', 1, 'full')}
     <section class="panel"><h2>${last ? 'Spelverloop' : 'Gemiddeld spelverloop'}</h2><p class="muted">${last ? 'Stand' : 'Gemiddelde stand'} na elke ronde.</p>
       <div class="chips">${st.map((s) => `<button class="chip" data-act="curve" data-v="${s.id}" data-key="cv-${s.id}" aria-pressed="${curvePlayers.includes(s.id)}">${dot(s.p)}${esc(s.p.name)}</button>`).join('')}</div>
       ${lineChart(st.filter((s) => curvePlayers.includes(s.id)).map((s) => ({ name: s.p.name, color: s.p.color, values: averageCurve(s.curves) })), 'Gemiddelde stand per ronde, per speler')}</section>
-    <section class="panel"><h2>Wie trekt welke kaart?</h2><ul class="list">${st.map((s) => { const top = Math.max(...Object.values(s.cards), 0); const fav = Object.keys(s.cards).filter((c) => s.cards[c] === top);
+    ${cardKeys.length ? `<section class="panel"><h2>Wie trekt welke kaart?</h2><ul class="list">${st.map((s) => { const top = Math.max(...Object.values(s.cards), 0); const fav = Object.keys(s.cards).filter((c) => s.cards[c] === top);
       return `<li class="fav"><b>${dot(s.p)} ${esc(s.p.name)}</b><span class="muted">${top ? `${top}×` : '–'}</span>${top ? `<div>${fav.slice(0, 3).map((c) => `<span>${CARDS[c].icon} ${CARDS[c].name}</span>`).join('')}${fav.length > 3 ? `<span class="muted">en ${fav.length - 3} andere</span>` : ''}</div>` : ''}</li>`; }).join('')}</ul>
       <details class="table-view"><summary>Alle kaarten, in % van de beurten</summary><div class="scroll"><table><tr><th>Kaart</th>${st.map((s) => `<th>${esc(s.p.name)}</th>`).join('')}</tr>
-      ${cardKeys.map((c) => `<tr><th>${CARDS[c].name}</th>${st.map((s) => { const n = s.cards[c] || 0; return `<td class="${n && n === Math.max(...Object.values(s.cards)) ? 'top' : ''}">${s.turns ? pct(n / s.turns) : '–'}</td>`; }).join('')}</tr>`).join('')}</table></div></details></section>
+      ${cardKeys.map((c) => `<tr><th>${CARDS[c].name}</th>${st.map((s) => { const n = s.cards[c] || 0; return `<td class="${n && n === Math.max(...Object.values(s.cards)) ? 'top' : ''}">${s.turns ? pct(n / s.turns) : '–'}</td>`; }).join('')}</tr>`).join('')}</table></div></details></section>` : ''}
     <section class="panel"><h2>Per speler</h2><div class="scroll"><table><tr><th>Speler</th><th>Potjes</th><th>Winst</th><th>Gem. eindstand</th><th>Punten per beurt</th><th>Beste beurt</th><th>Beste potje</th><th>Slechtste potje</th><th>Doodskoppen per beurt</th><th>Af</th><th>Eiland</th></tr>
-      ${st.sort((a, b) => b.wins / b.games - a.wins / a.games).map((s) => `<tr><td>${esc(s.p.name)}</td><td>${s.games}</td><td>${pct(s.wins / s.games)}</td><td>${fmt(s.points / s.games)}</td><td>${s.turns ? fmt(s.earned / s.turns) : '–'}</td><td>${fmt(s.bestTurn)}</td><td>${fmt(s.bestGame)}</td><td>${fmt(s.worstGame)}</td><td>${s.turns ? dec(s.skulls / s.turns) : '–'}</td><td>${s.turns ? pct(s.busts / s.turns) : '–'}</td><td>${s.islands}</td></tr>`).join('')}</table></div></section>`;
+      ${st.sort((a, b) => b.wins / b.games - a.wins / a.games).map((s) => `<tr><td>${esc(s.p.name)}</td><td>${s.games}</td><td>${pct(s.wins / s.games)}</td><td>${fmt(s.points / s.games)}</td><td>${s.turns ? fmt(s.earned / s.turns) : '–'}</td><td>${s.full ? fmt(s.bestTurn) : '–'}</td><td>${fmt(s.bestGame)}</td><td>${fmt(s.worstGame)}</td><td>${s.turns ? dec(s.skulls / s.turns) : '–'}</td><td>${s.turns ? pct(s.busts / s.turns) : '–'}</td><td>${s.full ? s.islands : '–'}</td></tr>`).join('')}</table></div></section>`;
 }
 
 // ---------- competitie ----------
@@ -371,6 +386,7 @@ async function openGroup(ref) {
   db.selectGroup(ref);
   store = new db.Store(ref);
   gameId = setup = draft = curvePlayers = null;
+  paper.stop();
   filter = { scope: 'all', competition: '', variant: '' };
   tab = 'play';
   render();
@@ -401,8 +417,19 @@ async function saveDraft() {
   return true;
 }
 
+const paper = paperGame({
+  S, player, activePlayers, settings, render, addPlayer, toast, ui, esc, fmt, game, confirmBox: (...a) => confirmBox(...a),
+  push: (g) => run(() => store.push('game', g)),
+  opened(id) { gameId = id; draft = null; render(); scrollTo(0, 0); },
+  async newPlayer() {
+    const f = await ask('<h2>Nieuwe speler</h2><label class="field">Naam<input type="text" name="name" maxlength="30" required></label>', 'Toevoegen');
+    return f ? addPlayer(f.get('name')) : null;
+  },
+});
+
 // ---------- acties ----------
 const actions = {
+  ...paper.actions,
   tab(v) { if (tab === v && v === 'play') gameId = setup = null; tab = v; render(); scrollTo(0, 0); },
   async create(v) {
     const name = $('new-name').value.trim();
@@ -558,6 +585,7 @@ const actions = {
 };
 
 const changes = {
+  ...paper.changes,
   sound(el) { setMuted(!el.checked); unlock(); },
   'setup-comp'(el) { setup.competition = el.value; },
   'f-comp'(el) { filter.competition = el.value; curvePlayers = null; render(); },

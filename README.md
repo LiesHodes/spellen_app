@@ -12,7 +12,7 @@ Scorebord voor het dobbelspel **1000 Bommen & Granaten**: scan de stenen en de k
 
 - **Geen accounts.** Een groep heeft een willekeurige code van 12 tekens. Wie de code heeft, kan alles zien en wijzigen. Lekt de code uit, maak dan een nieuwe bij Instellingen.
 - **Samen invoeren.** Elke telefoon haalt elke 4 seconden wijzigingen op. Dezelfde beurt kan niet twee keer worden opgeslagen.
-- **Ruwe beurten.** We bewaren kaart en stenen per beurt, niet alleen de punten. Alle statistieken worden daaruit berekend, dus nieuwe statistieken werken ook voor oude potjes.
+- **Ruwe beurten.** We bewaren kaart en stenen per beurt, niet alleen de punten. Alle statistieken worden daaruit berekend, dus nieuwe statistieken werken ook voor oude potjes. Van een handgeschreven potje bewaren we de regels van het blad.
 - **Regels per potje.** Een potje bewaart de regels waarmee het begon. Instellingen aanpassen verandert oude potjes niet.
 - **Foto's** blijven op je telefoon. Alleen kleine voorbeeldplaatjes (32×32 of 32×48 punten) van stenen en kaarten worden met de groep gedeeld.
 
@@ -33,6 +33,16 @@ Stenen mogen tegen elkaar aan liggen, maar niet over elkaar. Mist er één of tw
 **Schateiland:** leg de stenen die je veilig stelt op de kaart en laat ze daar liggen bij het scannen. De app controleert of de tekening op Schateiland lijkt en weet dan welke stenen meetellen als je af bent. Je kunt de veilige stenen ook als groepje bij elkaar leggen, apart van een groepje met de doodskoppen en de stenen die niet meetellen. Houd dan minstens één steenbreedte ruimte tussen de twee groepjes, meer dan de stenen onderling hebben. Liggen ze niet duidelijk uit elkaar, dan vraagt de app welke stenen veilig waren.
 
 **Opslaan:** is alles duidelijk herkend, dan slaat de app de beurt meteen op en gaat de volgende speler verder. In de melding staat hoeveel punten het waren, met een knop “Aanpassen”. De app vraagt alleen iets als hij twijfelt, een kaart voor het eerst ziet, het aantal sabels van een schip moet weten, of als het Doodskopeiland kan zijn.
+
+## Handgeschreven potjes
+
+Bij Spelen staat *Handgeschreven potje invoeren*. Maak een foto van het scoreblad; de app leest het op de telefoon zelf, zonder AI-dienst, en laat elke regel zien naast de uitsnede van de foto. Je kunt alles verbeteren of zonder foto invullen.
+
+- **Notatie:** een getal is je nieuwe stand, een streepje is af, een golfje betekent dat je de anderen minpunten gaf. Die anderen schrijven hun lagere stand op.
+- **Rondes:** het aantal regels is niet het aantal rondes. `sheet.js` speelt het potje beurt voor beurt na: een daling die bij andermans golfje hoort, is geen eigen beurt. Zo vindt de app ook leesfouten en ontbrekende regels.
+- **Namen:** de app vergelijkt de letters met de spelers in de groep en met eerder ingevoerde blaadjes. Lukt dat niet, dan kies je zelf wie het is.
+- **Statistieken:** deze potjes tellen mee voor eindscores en winst, minpunten, reeksen, het spelverloop en de competitie. Niet voor kaarten, dobbelstenen en losse beurten.
+- **Lezen:** `ink.js` zoekt het papier, zet het recht en vergelijkt cijfers en letters met voorbeelden uit `digits.js` (gemiddelden uit MNIST) en `letters.js` (gemiddelden uit open handschriftlettertypen). De foto wordt niet bewaard; alleen een plaatje van 24×8 punten per naam gaat mee met het potje.
 
 ## Installeren
 

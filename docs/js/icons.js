@@ -51,6 +51,8 @@ const UI = {
   wheel: '<circle cx="24" cy="24" r="12"/><circle cx="24" cy="24" r="3"/><path d="M24 3v18M24 27v18M3 24h18M27 24h18M9 9l13 13M26 26l13 13M39 9L26 22M22 26L9 39"/>',
   rain: '<path d="M14 28c-6 0-9-3-9-8 0-4 3-8 8-8 2-5 6-7 11-7 7 0 11 4 12 10 4 0 7 3 7 7 0 4-3 6-7 6zM14 34l-3 8M25 34l-3 8M36 34l-3 8"/>',
   clover: '<path d="M24 22c-9 0-12-4-12-9 0-4 3-6 6-6 4 0 6 3 6 6 0-3 2-6 6-6 3 0 6 2 6 6 0 5-3 9-12 9zM24 22c-2 9-6 12-11 11-4-1-6-4-5-7s4-5 7-4M24 22c2 9 6 12 11 11 4-1 6-4 5-7s-4-5-7-4M24 22c0 9 1 15 5 21"/>',
+  dash: '<path d="M10 24h28" stroke-width="5"/>', wave: '<path d="M7 28c5-11 11-11 17-4s12 7 17-4" stroke-width="5"/>', plus: '<path d="M24 9v30M9 24h30" stroke-width="4"/>',
+  note: '<path d="M10 5h28v38H10zM10 14h28M24 14v29M15 21h4M15 28h4M29 21h4M29 28h4M29 35h4"/>',
   check: '<path d="M8 25l11 11 22-25" stroke-width="5"/>', close: '<path d="M11 11l26 26M37 11L11 37" stroke-width="4"/>', back: '<path d="M20 10L8 22l12 12M8 22h22c7 0 11 4 11 12"/>',
 };
 

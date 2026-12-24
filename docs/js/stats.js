@@ -26,10 +26,17 @@ export function placement(r, p) {
   return others.length ? (beaten / others.length) * 100 : 0;
 }
 
+/**
+ * Van een handgeschreven potje zijn alleen de tussenstanden bekend. Het telt mee voor eindscores, minpunten,
+ * reeksen en het spelverloop, niet voor alles wat kaarten, stenen of losse beurten nodig heeft.
+ * Daarom heeft `full` (potjes met alle beurten) zijn eigen telling naast `games`.
+ */
+export const onPaper = (r) => Boolean(r.game.rules.sheet);
+
 export function playerStats(results) {
   const all = {};
   const get = (p) => (all[p] ??= {
-    id: p, games: 0, wins: 0, points: 0, bestGame: -Infinity, worstGame: Infinity,
+    id: p, games: 0, full: 0, wins: 0, points: 0, bestGame: -Infinity, worstGame: Infinity,
     turns: 0, earned: 0, bestTurn: 0, busts: 0, skulls: 0, minus: 0, damage: 0, islands: 0,
     fullChests: 0, shipTries: 0, shipWins: 0, bustStreak: 0, safeStreak: 0, placement: 0,
     cards: {}, symbols: Object.fromEntries(SYMBOL_KEYS.map((s) => [s, 0])), curves: [], _b: 0, _s: 0,
@@ -41,23 +48,28 @@ export function playerStats(results) {
     r.steps.forEach((s, i) => {
       const { turn: t, result: x } = s;
       const me = get(t.player_id);
-      me.turns++;
-      me.earned += s.deltas[t.player_id];
-      me.bestTurn = Math.max(me.bestTurn, s.deltas[t.player_id]);
-      me.skulls += t.dice.skull;
-      for (const k of SYMBOL_KEYS) me.symbols[k] += t.dice[k] || 0;
-      me.cards[t.card] = (me.cards[t.card] || 0) + 1;
-      if (x.fullChest) me.fullChests++;
-      if (SHIPS[t.card]) { me.shipTries++; if (x.outcome === 'shipWin') me.shipWins++; }
-      if (x.outcome === 'island') me.islands++;
+      const paper = onPaper(r);
+      if (!paper) {
+        me.turns++;
+        me.earned += s.deltas[t.player_id];
+        me.bestTurn = Math.max(me.bestTurn, s.deltas[t.player_id]);
+        me.skulls += t.dice.skull;
+        for (const k of SYMBOL_KEYS) me.symbols[k] += t.dice[k] || 0;
+        me.cards[t.card] = (me.cards[t.card] || 0) + 1;
+        if (x.fullChest) me.fullChests++;
+        if (SHIPS[t.card]) { me.shipTries++; if (x.outcome === 'shipWin') me.shipWins++; }
+        if (x.outcome === 'island') me.islands++;
+      }
       const lost = ['bust', 'shipFail', 'peaceFail'].includes(x.outcome);
-      if (lost) { me.busts++; me._b++; me._s = 0; } else { me._s++; me._b = 0; }
+      if (lost && !paper) me.busts++;
+      if (x.outcome === 'skip'); // niet opgeschreven: telt niet als beurt
+      else if (lost) { me._b++; me._s = 0; } else { me._s++; me._b = 0; }
       me.bustStreak = Math.max(me.bustStreak, me._b);
       me.safeStreak = Math.max(me.safeStreak, me._s);
       for (const p of r.game.player_ids) {
         if (s.deltas[p] < 0) {
           get(p).minus -= s.deltas[p];
-          if (p !== t.player_id) me.damage -= s.deltas[p];
+          if (p !== t.player_id && !paper) me.damage -= s.deltas[p];
         }
         if ((i + 1) % n === 0 || i === r.steps.length - 1) curves[p].push(s.totals[p]);
       }
@@ -66,6 +78,7 @@ export function playerStats(results) {
       const me = get(p);
       const total = r.totals[p];
       me.games++;
+      if (!onPaper(r)) me.full++;
       me.points += total;
       me.placement += placement(r, p);
       if (r.winners.includes(p)) me.wins++;
@@ -117,9 +130,11 @@ export function records(results) {
     const behind = {};
     for (const s of r.steps) {
       const p = s.turn.player_id;
-      set('turn', s.deltas[p], p, r);
-      set('turnSkulls', s.turn.dice.skull, p, r);
-      skulls[p] = (skulls[p] || 0) + s.turn.dice.skull;
+      if (!onPaper(r)) {
+        set('turn', s.deltas[p], p, r);
+        set('turnSkulls', s.turn.dice.skull, p, r);
+        skulls[p] = (skulls[p] || 0) + s.turn.dice.skull;
+      }
       const lead = Math.max(...Object.values(s.totals));
       for (const q of ids) {
         if (s.deltas[q] < 0) minus[q] = (minus[q] || 0) - s.deltas[q];
@@ -133,7 +148,7 @@ export function records(results) {
     }
     if (r.winners.length === 1) {
       const w = r.winners[0];
-      set('comeback', behind[w], w, r);
+      if (!onPaper(r)) set('comeback', behind[w], w, r);
       set('margin', r.totals[w] - Math.max(...ids.filter((p) => p !== w).map((p) => r.totals[p])), w, r);
       if (r.game.status !== 'finished') {
         const rounds = Math.ceil(r.steps.length / ids.length);
