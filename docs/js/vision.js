@@ -525,45 +525,63 @@ export function isBack(bytes) {
   return beige / (bytes.length / 3) > 0.72;
 }
 
-// Ruimte tussen twee groepjes stenen: in steenbreedtes, en ten opzichte van de grootste ruimte binnen een groepje.
-export const GAP = { min: 0.9, ratio: 1.6, sure: 2.3 };
+// Wanneer twee groepjes stenen een voorstel zijn, en wanneer zeker genoeg om niet te vragen.
+// split = hoe duidelijk gescheiden (-1 tot 1), gap = tussenruimte in steenbreedtes,
+// Boven 'clear' mag de tussenruimte kleiner zijn dan de ruimte binnen een groepje.
+// ratio = die ruimte ten opzichte van de grootste ruimte binnen een groepje.
+export const GROUPS = { split: 0.3, clear: 0.55, gap: 0.25, sure: { split: 0.45, gap: 0.7, ratio: 1.6, lead: 0.08 } };
 
 /**
- * Schateiland zonder stenen op de kaart: de veilige stenen liggen als groepje apart van de doodskoppen.
+ * Schateiland zonder stenen op de kaart: de veilige stenen liggen als groepje apart van de
+ * doodskoppen en de rest. Omdat alle doodskoppen bij elkaar horen, zijn er weinig verdelingen
+ * mogelijk; we proberen ze allemaal en nemen de duidelijkste.
  * Geeft { safe: [per steen], sure }, of null als er geen twee groepjes zijn.
  */
 export function safeGroup(quads, isSkull) {
-  const mid = quads.map((q) => [0, 1].map((k) => q.reduce((s, p) => s + p[k], 0) / 4));
-  const widths = quads.map((q) => q.reduce((s, p, i) => s + Math.hypot(p[0] - q[(i + 1) % 4][0], p[1] - q[(i + 1) % 4][1]), 0) / 4).sort((a, b) => a - b);
-  const width = widths[widths.length >> 1];
-  // Voeg steeds de dichtstbijzijnde groepjes samen tot er twee over zijn.
-  let groups = quads.map((_, i) => [i]), inside = 0;
-  const nearest = () => {
-    let best = [Infinity];
-    groups.forEach((g, a) => groups.forEach((h, b) => {
-      if (a < b) for (const i of g) for (const j of h) {
-        const d = Math.hypot(mid[i][0] - mid[j][0], mid[i][1] - mid[j][1]) / width - 1;
-        if (d < best[0]) best = [d, a, b];
-      }
-    }));
-    return best;
+  const n = quads.length, mid = quads.map((q) => [0, 1].map((k) => q.reduce((s, p) => s + p[k], 0) / 4));
+  const width = quads.map((q) => q.reduce((s, p, i) => s + Math.hypot(p[0] - q[(i + 1) % 4][0], p[1] - q[(i + 1) % 4][1]), 0) / 4).sort((a, b) => a - b)[n >> 1];
+  const dist = mid.map((a) => mid.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1]) / width));
+  const free = quads.map((_, i) => i).filter((i) => !isSkull[i]);
+  if (!free.length || free.length === n) return null;
+  // Grootste stap die nodig is om alle stenen van een groepje te verbinden.
+  const widest = (g) => {
+    const linked = [g[0]], left = g.slice(1);
+    let max = 0;
+    while (left.length) {
+      let best = [Infinity, 0];
+      for (const i of linked) left.forEach((j, k) => { if (dist[i][j] < best[0]) best = [dist[i][j], k]; });
+      max = Math.max(max, best[0]);
+      linked.push(...left.splice(best[1], 1));
+    }
+    return max;
   };
-  while (groups.length > 2) {
-    const [d, a, b] = nearest();
-    inside = Math.max(inside, d);
-    groups[a].push(...groups[b]);
-    groups = groups.filter((_, k) => k !== b);
+  const mean = (i, g) => {
+    const others = g.filter((j) => j !== i);
+    return others.length ? others.reduce((s, j) => s + dist[i][j], 0) / others.length : 1.1;
+  };
+  let best = null, second = -1;
+  for (let bits = 1; bits < 1 << free.length; bits++) {
+    const safe = Array(n).fill(false);
+    free.forEach((i, k) => { safe[i] = Boolean((bits >> k) & 1); });
+    const kept = [], rest = [];
+    safe.forEach((v, i) => (v ? kept : rest).push(i));
+    let split = 0;
+    for (let i = 0; i < n; i++) {
+      const own = mean(i, safe[i] ? kept : rest), other = mean(i, safe[i] ? rest : kept);
+      split += (other - own) / Math.max(own, other) / n;
+    }
+    if (!best || split > best.split) { second = best?.split ?? -1; best = { safe, kept, rest, split }; }
+    else if (split > second) second = split;
   }
-  if (groups.length !== 2) return null;
-  const [gap] = nearest();
+  const { safe, kept, rest, split } = best;
+  const gap = Math.min(...kept.flatMap((i) => rest.map((j) => dist[i][j]))) - 1;
+  const s = GROUPS.sure, inside = Math.max(widest(kept), widest(rest)) - 1;
+  if (split < GROUPS.split || gap < GROUPS.gap || (split < GROUPS.clear && gap < inside + 0.1)) return null;
   // Stenen die elkaar raken hebben ruimte 0; reken daarom met minstens een halve steen.
-  const ratio = gap / Math.max(inside, 0.5);
-  if (gap < GAP.min || ratio < GAP.ratio) return null;
-  const [kept, rest] = groups[0].some((i) => isSkull[i]) ? [groups[1], groups[0]] : groups;
-  if (kept.some((i) => isSkull[i]) || !rest.some((i) => isSkull[i])) return null;
+  const ratio = gap / Math.max(0.5, inside);
   // Alleen doodskoppen apart kan ook betekenen dat de rest gewoon is blijven liggen.
-  const sure = ratio >= GAP.sure && rest.some((i) => !isSkull[i]);
-  return { safe: quads.map((_, i) => kept.includes(i)), sure };
+  const sure = rest.some((i) => !isSkull[i]) && split >= s.split && gap >= s.gap && ratio >= s.ratio && split - second > s.lead;
+  return { safe, sure };
 }
 
 export const encode = (bytes) => btoa(String.fromCharCode(...bytes));

@@ -68,8 +68,9 @@ export const cardSkulls = (card) => (card === 'skull1' ? 1 : card === 'skull2' ?
 export const totalSkulls = (t) => (t.dice?.skull || 0) + cardSkulls(t.card);
 
 // Doodskopeiland kan alleen bij 4+ doodskoppen, en niet met deze kaarten.
+// Bij een zeeslag mag het wel: wie erheen vaart, vecht de zeeslag niet uit.
 export const islandPossible = (t) =>
-  totalSkulls(t) >= 4 && !SHIPS[t.card] && t.card !== 'shipwreck' && t.card !== 'zombie';
+  totalSkulls(t) >= 4 && t.card !== 'shipwreck' && t.card !== 'zombie';
 
 // Wie al stenen veilig heeft liggen, was niet meteen bij de eerste worp op Doodskopeiland.
 export const askIsland = (t) => islandPossible(t) && !(t.card === 'chest' && countDice(t.saved) > 0);

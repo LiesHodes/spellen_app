@@ -30,7 +30,7 @@ Tips: houd de telefoon recht boven de tafel en gebruik geen witte ondergrond. Ee
 
 Stenen mogen tegen elkaar aan liggen, maar niet over elkaar. Mist er één of twee, dan wijs je alleen die aan. Een gedekte stapel naast de open kaart wordt overgeslagen; gaat dat toch mis, kies dan één keer “Gedekte stapel”.
 
-**Schateiland:** leg de stenen die je veilig stelt op de kaart en laat ze daar liggen bij het scannen. De app controleert of de tekening op Schateiland lijkt en weet dan welke stenen meetellen als je af bent. Je kunt de veilige stenen ook als groepje bij elkaar leggen, apart van een groepje met de doodskoppen en de stenen die niet meetellen. Houd dan minstens een paar steenbreedtes ruimte tussen de twee groepjes. Liggen ze niet duidelijk uit elkaar, dan vraagt de app welke stenen veilig waren.
+**Schateiland:** leg de stenen die je veilig stelt op de kaart en laat ze daar liggen bij het scannen. De app controleert of de tekening op Schateiland lijkt en weet dan welke stenen meetellen als je af bent. Je kunt de veilige stenen ook als groepje bij elkaar leggen, apart van een groepje met de doodskoppen en de stenen die niet meetellen. Houd dan minstens één steenbreedte ruimte tussen de twee groepjes, meer dan de stenen onderling hebben. Liggen ze niet duidelijk uit elkaar, dan vraagt de app welke stenen veilig waren.
 
 **Opslaan:** is alles duidelijk herkend, dan slaat de app de beurt meteen op en gaat de volgende speler verder. In de melding staat hoeveel punten het waren, met een knop “Aanpassen”. De app vraagt alleen iets als hij twijfelt, een kaart voor het eerst ziet, het aantal sabels van een schip moet weten, of als het Doodskopeiland kan zijn.
 
@@ -54,6 +54,12 @@ Zonder stap 1 en 2 werkt de app ook, maar dan alleen op één toestel.
 Alles is per groep aan te passen bij Instellingen. **Controleer de speciale kaarten met je eigen regelboekje**: het officiële regelboek was bij het bouwen niet te raadplegen, de waarden komen uit andere bronnen. Vooral de minpunten bij Vrede (1000 per sabel) en Schipbreuk met drie doodskoppen zijn onzeker.
 
 Haalt iemand het doel, dan krijgt ieder ander nog één beurt. Gaat iemand daarbij over de eerste heen, dan mag die nog één keer gooien. Dat geldt voor potjes die na deze wijziging zijn gestart.
+
+Met vier of meer doodskoppen bij de eerste worp vaar je naar Doodskopeiland, ook met een zeeslagkaart. De zeeslag telt dan niet: jij krijgt 0 punten en elke tegenstander verliest 100 per doodskop.
+
+## Laatste ronde en uitslag
+
+Bij de laatste ronde klinkt een spannend geluid, en de winnaar komt groot in beeld met muziek. Daarna is er een piemelplant voor de verliezer. Geluid zet je per toestel uit bij Instellingen.
 
 ## Competitie
 

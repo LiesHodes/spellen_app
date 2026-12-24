@@ -182,3 +182,46 @@ dialog.camera { width: 100vw; max-width: none; height: 100dvh; max-height: none;
 .tile.safe { border-color: var(--c3); box-shadow: inset 0 0 0 2px var(--c3); }
 @media (max-width: 380px) { .die .add { font-size: .72rem; } main { padding: 10px; } }
 @media (prefers-reduced-motion: no-preference) { .bars .fill { transition: width .25s; } }
+
+/* Opgeslagen beurt: groot en boven in beeld. */
+#toast.saved:not(:empty) { display: grid; gap: 4px; top: calc(10px + env(safe-area-inset-top)); bottom: auto; width: min(94vw, 460px); max-width: none; padding: 14px 18px 8px; border-radius: 18px; text-align: center; justify-items: center; box-shadow: 0 0 0 4px var(--surface), 0 14px 40px #000a; }
+#toast.saved > span:empty { display: none; }
+#toast.good { background: var(--good); color: var(--surface); } #toast.bad { background: var(--bad); color: var(--surface); }
+#toast.saved .who, #toast.saved .what { display: flex; align-items: center; gap: 8px; }
+#toast.saved .ic { width: 26px; height: 26px; }
+#toast.saved strong { font-size: 3rem; line-height: 1.05; font-weight: 900; }
+#toast.saved strong small { font-size: 1rem; font-weight: 700; }
+#toast.saved .row { gap: 28px; }
+#toast.saved button { min-height: 44px; }
+.note.final { font-weight: 800; border: 2px solid var(--accent); }
+
+/* Spelersvolgorde */
+.order { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.order li { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 4px 0 12px; background: var(--sunk); border: 1px solid var(--line); border-radius: 10px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; }
+.order li > span { min-width: 0; overflow-wrap: anywhere; }
+.order li.drag { position: relative; z-index: 2; cursor: grabbing; border-color: var(--accent); box-shadow: 0 8px 22px #0005; }
+.grip { background: none; border: 0; min-width: 44px; min-height: 44px; color: var(--muted); touch-action: none; cursor: inherit; }
+
+/* Uitslag */
+#finale { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border-radius: 0; background: radial-gradient(circle at 50% 32%, #1f5666, #0a2129 70%); color: #fff; overflow: hidden auto; }
+.stage { position: relative; min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); text-align: center; }
+.stage p { font-size: 1.15rem; }
+.stage h2 { font-size: clamp(2.4rem, 13vw, 4.5rem); font-weight: 900; color: #ffd166; max-width: 100%; overflow-wrap: anywhere; }
+.stage strong { font-size: 1.8rem; }
+.stage .say { min-height: 1.6em; font-weight: 700; }
+.stage .foot { width: min(100%, 420px); display: grid; gap: 10px; margin-top: 18px; }
+.stage .btn { background: #ffffff1f; border-color: #ffffff55; color: #fff; }
+.stage .btn.gold { background: #ffd166; border-color: #ffd166; color: #2b1d00; }
+.cup .ic { width: 132px; height: 132px; color: #ffd166; }
+.plant { width: min(80vw, 340px); max-height: 48dvh; }
+.confetti { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.confetti i { position: absolute; top: -20px; width: 10px; height: 16px; border-radius: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .confetti i { animation: fall 4s linear infinite; }
+  .cup { animation: cup 1.4s ease-in-out infinite alternate; }
+  #toast.saved { animation: pop .35s ease-out; }
+  .order li:not(.drag) { transition: transform .15s; }
+}
+@keyframes fall { to { transform: translateY(105dvh) rotate(540deg); } }
+@keyframes cup { from { transform: scale(.94) rotate(-4deg); } to { transform: scale(1.06) rotate(4deg); } }
+@keyframes pop { from { transform: translateX(-50%) scale(.85); opacity: 0; } }

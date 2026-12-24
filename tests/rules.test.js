@@ -54,6 +54,15 @@ test('schateiland met 4 doodskoppen: veilige stenen sluiten Doodskopeiland uit',
   assert.equal(scoreTurn({ ...t, island: true }, OLD, 3).own, 400);
   assert.match(turnProblem({ ...t, saved: d({}) }), /Doodskopeiland/);
 });
+test('zeeslag: met 4 doodskoppen bij de eerste worp naar Doodskopeiland', () => {
+  const t = { card: 'ship3', dice: d({ skull: 4, coin: 4 }) };
+  assert.match(turnProblem(t), /Doodskopeiland/);
+  const yes = scoreTurn({ ...t, island: true }, OLD, 3);
+  assert.deepEqual([yes.outcome, yes.own, yes.others], ['island', 0, -400]);
+  // niet, of een oude beurt van voor deze vraag: zeeslag verloren
+  for (const island of [false, null]) assert.equal(scoreTurn({ ...t, island }, OLD, 3).own, -500);
+  assert.equal(turnProblem({ card: 'ship3', dice: d({ skull: 3, coin: 5 }) }), null);
+});
 test('doodskopeiland', () => {
   assert.equal(s('guardian', { skull: 5, coin: 3 }, { island: true }).others, -500);
   assert.equal(s('pirate', { skull: 5, coin: 3 }, { island: true }).others, -1000);
@@ -65,7 +74,7 @@ test('doodskopeiland', () => {
 test('piratenschip', () => {
   assert.equal(s('ship2', { saber: 2, coin: 1, monkey: 3, skull: 2 }).own, 500);
   assert.equal(s('ship3', { saber: 2, coin: 6 }).own, -500);
-  assert.equal(s('ship4', { saber: 4, skull: 4 }).own, -1000);
+  assert.equal(s('ship4', { saber: 4, skull: 4 }, { island: false }).own, -1000);
   assert.equal(s('ship4', { saber: 4, monkey: 2, skull: 2 }).own, 1200);
   const full = s('ship2', { saber: 2, coin: 6 });
   assert.ok(full.fullChest); assert.equal(full.own, 300 + 1000 + 600 + 500);

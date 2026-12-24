@@ -41,6 +41,9 @@ test('schateiland: veilige stenen als groepje apart van de doodskoppen', () => {
   // alles door elkaar, of doodskoppen in beide groepjes: geen uitspraak
   assert.equal(safeGroup(at([...rest, [2.6, 0], [3.9, 0], [2.6, 1.3], [3.9, 1.3]]), skulls), null);
   assert.equal(safeGroup(at([...rest, [6, 0], [7.3, 0], [6, 1.3], [7.3, 1.3]]), [1, 1, 0, 0, 1, 0, 0, 0].map(Boolean)), null);
+  // weinig tussenruimte, of een steen die wat verder weg ligt: wel een voorstel
+  assert.deepEqual(safeGroup(at([...rest, [2.9, 0], [4.2, 0], [2.9, 1.3], [4.2, 1.3]]), skulls)?.safe, [0, 0, 0, 0, 1, 1, 1, 1].map(Boolean));
+  assert.deepEqual(safeGroup(at([[0, 0], [1.1, 0], [0, 1.1], [1.3, 2.9], [5, 0], [6.1, 0], [5, 1.1], [6.1, 1.1]]), skulls)?.safe, [0, 0, 0, 0, 1, 1, 1, 1].map(Boolean));
   // alleen de doodskoppen apart: wel een voorstel, niet zeker
   assert.equal(safeGroup(at([[0, 0], [1.3, 0], [0, 1.3], [6, 0], [7.3, 0], [6, 1.3], [7.3, 1.3], [6, 2.6]]), skulls).sure, false);
 });

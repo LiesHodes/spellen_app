@@ -1,7 +1,7 @@
 // Eerst het netwerk, anders de laatst bewaarde versie. API-verkeer blijft erbuiten.
-const CACHE = 'bg-v5';
+const CACHE = 'bg-v6';
 const FILES = ['./', 'index.html', 'style.css', 'config.js', 'manifest.webmanifest',
-  ...['app', 'icons', 'rules', 'stats', 'store', 'scan', 'vision', 'samples', 'chart'].map((f) => `js/${f}.js`), 'icons/icon-192.png'];
+  ...['app', 'icons', 'rules', 'stats', 'store', 'scan', 'vision', 'samples', 'chart', 'sound', 'finale'].map((f) => `js/${f}.js`), 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

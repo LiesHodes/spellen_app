@@ -40,6 +40,7 @@ const UI = {
   settings: '<path d="M6 13h20M38 13h4M6 35h4M22 35h20M6 24h4M22 24h20"/><circle cx="32" cy="13" r="5"/><circle cx="16" cy="24" r="5"/><circle cx="16" cy="35" r="5"/>',
   cloud: '<path d="M14 38c-6 0-10-4-10-9s4-9 9-9c1-7 6-11 12-11 7 0 12 5 12 12 4 1 7 4 7 8 0 5-4 9-9 9z"/>',
   phone: '<rect x="13" y="4" width="22" height="40" rx="4"/><path d="M21 37h6"/>',
+  grip: '<path d="M10 16h28M10 24h28M10 32h28" stroke-width="4"/>',
   crown: '<path d="M6 38L4 14l11 9 9-15 9 15 11-9-2 24z"/>',
   down: '<path d="M5 11l14 14 7-7 16 17M42 22v13H29"/>', up: '<path d="M5 36l14-14 7 7 16-17M42 25V12H29"/>',
   bolt: '<path d="M27 4L9 27h13l-3 17 19-24H25z"/>',
