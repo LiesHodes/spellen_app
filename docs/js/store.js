@@ -96,6 +96,8 @@ export class Store {
   constructor(ref) {
     this.ref = ref;
     this.state = read(dataKey(ref), empty(ref.name));
+    // Bij het meedoen komen ook gewiste rijen mee; die horen niet in de stand.
+    for (const list of Object.values(KINDS)) if (this.state[list]) this.state[list] = this.state[list].filter((r) => !r.deleted);
     if (!this.state.samples) { // bewaard door een eerdere versie van de app
       this.state.samples = [];
       if (ref.code) this.state.version = 0;

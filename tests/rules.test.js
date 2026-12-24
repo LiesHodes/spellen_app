@@ -48,6 +48,12 @@ test('schateiland redt bewaarde stenen', () => {
   assert.equal(turnProblem({ card: 'chest', dice: d({ skull: 3, coin: 5 }), saved: d({ coin: 6 }) }) !== null, true);
   assert.equal(savedMatters({ card: 'chest', dice: d({ skull: 5, coin: 3 }), island: true }), false);
 });
+test('schateiland met 4 doodskoppen: veilige stenen sluiten Doodskopeiland uit', () => {
+  const t = { card: 'chest', dice: d({ skull: 4, coin: 3, saber: 1 }), saved: d({ coin: 3 }) };
+  assert.equal(turnProblem(t), null);
+  assert.equal(scoreTurn({ ...t, island: true }, OLD, 3).own, 400);
+  assert.match(turnProblem({ ...t, saved: d({}) }), /Doodskopeiland/);
+});
 test('doodskopeiland', () => {
   assert.equal(s('guardian', { skull: 5, coin: 3 }, { island: true }).others, -500);
   assert.equal(s('pirate', { skull: 5, coin: 3 }, { island: true }).others, -1000);

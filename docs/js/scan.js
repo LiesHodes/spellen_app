@@ -1,5 +1,9 @@
 // Camera: beeld ophalen en live zoeken. De herkenning zelf staat in vision.js.
-import { detect, LIGHTS } from './vision.js';
+import { detect, LIGHTS, prepare, classify } from './vision.js';
+import { DICE } from './samples.js';
+
+const BUILT_IN = prepare(DICE, 'die');
+const isDie = (bytes) => classify(bytes, BUILT_IN, 'die').distance;
 
 const FULL = 1600;  // breedte waarop symbolen worden gelezen
 const QUICK = 800;  // breedte waarop stenen worden gezocht
@@ -30,8 +34,8 @@ export function capture(source, width, height) {
   const quick = draw(full, full.width, full.height, QUICK);
   const k = full.width / quick.width;
   const up = (q) => q.map((p) => [p[0] * k, p[1] * k]);
-  const { dice, card } = detect(pixels(quick));
-  return { canvas: full, img: pixels(full), dice: dice.map(up), card: card && up(card) };
+  const { dice, saved, card } = detect(pixels(quick), { isDie });
+  return { canvas: full, img: pixels(full), dice: dice.map(up), saved, card: card && up(card) };
 }
 
 /**
@@ -46,13 +50,13 @@ export function watch(video, overlay, onFrame, onSteady) {
     if (video.videoWidth && !video.paused) {
       draw(video, video.videoWidth, video.videoHeight, QUICK, small);
       // Per beeld één lichtsoort proberen, dat houdt het vloeiend.
-      const found = detect(pixels(small), [LIGHTS[light]]);
+      const found = detect(pixels(small), { lights: [LIGHTS[light]], isDie });
       if (found.dice.length !== 8 || !found.card) light = (light + 1) % LIGHTS.length;
       overlay.width = small.width; overlay.height = small.height;
       const g = overlay.getContext('2d');
       g.lineWidth = 3;
       for (const q of [...found.dice, ...(found.card ? [found.card] : [])]) {
-        g.strokeStyle = q === found.card ? '#ffd166' : '#5fffa8';
+        g.strokeStyle = q === found.card || found.saved[found.dice.indexOf(q)] ? '#ffd166' : '#5fffa8';
         g.beginPath(); q.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.stroke();
       }
       onFrame(found);

@@ -1,10 +1,11 @@
 import {
   SYMBOLS, SYMBOL_KEYS, CARDS, SPECIAL_CARDS, VARIANTS, cardsFor, emptyDice, countDice, mergeSettings,
-  islandPossible, savedMatters, turnProblem, scoreTurn, replay,
+  askIsland, savedMatters, turnProblem, scoreTurn, replay,
 } from './rules.js';
 import { finishedGames, playerStats, averageCurve, competition, records, PRIOR_GAMES } from './stats.js';
 import * as db from './store.js';
 import { openCamera, capture, watch, thumb } from './scan.js';
+import { SPRITE, ui } from './icons.js';
 import { readDie, readCard, prepare, classify, encode } from './vision.js';
 import { DICE } from './samples.js';
 import { lineChart, chartHover } from './chart.js';
@@ -33,14 +34,15 @@ const player = (id) => S().players.find((p) => p.id === id) || { id, name: '?', 
 const activePlayers = () => S().players.filter((p) => !p.archived);
 const settings = () => mergeSettings(S().group.settings);
 const turnsOf = (id) => S().turns.filter((t) => t.game_id === id).sort((a, b) => a.seq - b.seq);
+const nextSeq = (turns) => (turns.at(-1)?.seq ?? -1) + 1;
 const dot = (p) => `<i class="dot c${p.color}"></i>`;
 
 // ---------- algemeen ----------
 let toastTimer;
-function toast(msg) {
-  $('toast').textContent = msg;
+function toast(msg, action = '') {
+  $('toast').innerHTML = `<span>${esc(msg)}</span>${action}`;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 4500);
+  toastTimer = setTimeout(() => { $('toast').textContent = ''; }, action ? 12000 : 4500);
 }
 
 /** Voert een opslagactie uit, met foutmelding en bescherming tegen dubbel tikken. */
@@ -77,12 +79,12 @@ const confirmBox = (title, text, ok) => ask(`<h2>${esc(title)}</h2><p>${esc(text
 function render() {
   const key = document.activeElement?.dataset?.key;
   $('top').innerHTML = store
-    ? `<h1>${esc(S().group.name)}</h1><small>${store.ref.code ? '☁️ gedeeld' : '📱 dit toestel'}</small>`
-    : '<h1>💣 Bommen & Granaten</h1>';
+    ? `<h1>${esc(S().group.name)}</h1><small>${store.ref.code ? `${ui('cloud')} gedeeld` : `${ui('phone')} dit toestel`}</small>`
+    : `<h1>${ui('bomb')} Bommen & Granaten</h1>`;
   $('tabs').hidden = !store;
   if (store) {
-    $('tabs').innerHTML = [['play', '🎲', 'Spelen'], ['stats', '📊', 'Statistieken'], ['comp', '🏆', 'Competitie'], ['group', '⚙️', 'Instellingen']]
-      .map(([id, i, l]) => `<button data-act="tab" data-v="${id}" data-key="tab-${id}" ${tab === id ? 'aria-current="page"' : ''}><span aria-hidden="true">${i}</span>${l}</button>`).join('');
+    $('tabs').innerHTML = [['play', 'Spelen'], ['stats', 'Statistieken'], ['comp', 'Competitie'], ['group', 'Instellingen']]
+      .map(([id, l]) => `<button data-act="tab" data-v="${id}" data-key="tab-${id}" ${tab === id ? 'aria-current="page"' : ''}>${ui({ play: 'play', stats: 'stats', comp: 'trophy', group: 'settings' }[id])}${l}</button>`).join('');
   }
   $('view').innerHTML = !store ? viewWelcome() : { play: viewPlay, stats: viewStats, comp: viewComp, group: viewGroup }[tab]();
   if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
@@ -113,11 +115,11 @@ function viewPlay() {
   const item = (g) => {
     const r = replay(g, turnsOf(g.id));
     return { g, done: r.finished, html: `<li><button class="link" data-act="open-game" data-v="${g.id}"><b>${esc(names(g.player_ids))}</b><br>
-      <span class="muted">${r.finished ? (r.winners.length ? `🏆 ${esc(names(r.winners))} met ${fmt(r.totals[r.winners[0]])}` : '') : `Ronde ${r.round}`} · ${day(g.started_at)} · ${VARIANTS[g.variant]}</span></button></li>` };
+      <span class="muted">${r.finished ? (r.winners.length ? `${ui('trophy')} ${esc(names(r.winners))} met ${fmt(r.totals[r.winners[0]])}` : '') : `Ronde ${r.round}`} · ${day(g.started_at)} · ${VARIANTS[g.variant]}</span></button></li>` };
   };
   const items = games.map(item);
   const open = items.filter((i) => !i.done), done = items.filter((i) => i.done);
-  return `<button class="btn main big wide" data-act="new-game">🎲 Nieuw potje</button>
+  return `<button class="btn main big wide" data-act="new-game">${ui('play')} Nieuw potje</button>
     ${open.length ? `<section class="panel"><h2>Bezig</h2><ul class="list">${open.map((i) => i.html).join('')}</ul></section>` : ''}
     <section class="panel"><h2>Gespeeld</h2>${done.length ? `<ul class="list">${done.map((i) => i.html).join('')}</ul>` : '<p class="muted">Nog geen potjes uitgespeeld.</p>'}</section>`;
 }
@@ -153,8 +155,8 @@ function newDraft(game, seq, turn = null) {
 function viewGame(game) {
   const turns = turnsOf(game.id);
   const r = replay(game, turns);
-  if (draft && (draft.gameId !== game.id || (draft.editId ? !turns.some((t) => t.id === draft.editId) : draft.seq !== turns.length))) draft = null;
-  if (!draft && !r.finished) draft = newDraft(game, turns.length);
+  if (draft && (draft.gameId !== game.id || (draft.editId ? !turns.some((t) => t.id === draft.editId) : draft.seq !== nextSeq(turns)))) draft = null;
+  if (!draft && !r.finished) draft = newDraft(game, nextSeq(turns));
   if (r.finished && !draft?.editId) draft = null;
   const current = draft?.editId ? turns.find((t) => t.id === draft.editId).player_id : r.nextPlayer;
   const comp = S().competitions.find((c) => c.id === game.competition_id);
@@ -162,8 +164,8 @@ function viewGame(game) {
   const curves = game.player_ids.map((p) => ({ name: player(p).name, color: player(p).color,
     values: [0, ...r.steps.filter((_, i) => (i + 1) % game.player_ids.length === 0 || i === r.steps.length - 1).map((s) => s.totals[p])] }));
 
-  return `<div class="row"><button class="btn small" data-act="back">← Potjes</button><span class="muted grow">${comp ? `🏆 ${esc(comp.name)} · ` : ''}${VARIANTS[game.variant]} · tot ${fmt(game.rules.target)}</span></div>
-    ${r.finished ? `<section class="panel"><div class="podium"><span aria-hidden="true">🏆</span><div><h2>${r.winners.length > 1 ? 'Gelijkspel' : `${esc(names(r.winners))} wint!`}</h2><p class="muted">${r.magicWinner ? 'Piratenmagie: negen gelijke!' : `${fmt(Math.max(...Object.values(r.totals)))} punten na ${Math.ceil(r.steps.length / game.player_ids.length)} rondes`}</p></div></div>
+  return `<div class="row"><button class="btn small" data-act="back">← Potjes</button><span class="muted grow">${comp ? `${ui('trophy')} ${esc(comp.name)} · ` : ''}${VARIANTS[game.variant]} · tot ${fmt(game.rules.target)}</span></div>
+    ${r.finished ? `<section class="panel"><div class="podium">${ui('trophy')}<div><h2>${r.winners.length > 1 ? 'Gelijkspel' : `${esc(names(r.winners))} wint!`}</h2><p class="muted">${r.magicWinner ? 'Piratenmagie: negen gelijke!' : `${fmt(Math.max(...Object.values(r.totals)))} punten na ${Math.ceil(r.steps.length / game.player_ids.length)} rondes`}</p></div></div>
       <button class="btn main wide" data-act="rematch">Nog een potje met dezelfde spelers</button></section>` : ''}
     <section class="panel"><div class="row"><h2 class="grow">Stand</h2>${r.finished ? '' : `<span class="muted">Ronde ${r.round}</span>`}</div>
       <div class="score">${order.map((id) => { const p = player(id); return `<div class="${id === r.nextPlayer ? 'turn' : ''}">${dot(p)}<b>${esc(p.name)}</b>${id === r.nextPlayer ? '<small>aan de beurt</small>' : ''}<span class="num">${fmt(r.totals[id])}</span></div>`; }).join('')}</div>
@@ -171,13 +173,13 @@ function viewGame(game) {
     ${draft ? viewTurn(game, current) : ''}
     ${r.steps.length >= game.player_ids.length ? `<section class="panel"><h2>Verloop</h2>${lineChart(curves, 'Stand per ronde')}</section>` : ''}
     ${r.steps.length ? `<section class="panel"><div class="row"><h2 class="grow">Beurten</h2><button class="btn small" data-act="undo">Laatste wissen</button></div>
-      <ul class="list">${[...r.steps].reverse().map((s) => `<li>${dot(player(s.turn.player_id))}<button class="link" data-act="edit-turn" data-v="${s.turn.id}" aria-label="Beurt van ${esc(player(s.turn.player_id).name)} aanpassen"><b>${esc(player(s.turn.player_id).name)}</b> <span class="muted">${esc(CARDS[s.turn.card]?.name)}</span><br><span>${SYMBOL_KEYS.map((k) => SYMBOLS[k].icon.repeat(s.turn.dice[k] || 0)).join('')}</span></button>
+      <ul class="list">${[...r.steps].reverse().map((s) => `<li>${dot(player(s.turn.player_id))}<button class="link" data-act="edit-turn" data-v="${s.turn.id}" aria-label="Beurt van ${esc(player(s.turn.player_id).name)} aanpassen"><b>${esc(player(s.turn.player_id).name)}</b> <span class="muted">${esc(CARDS[s.turn.card]?.name)}</span><br><span class="rolled">${SYMBOL_KEYS.map((k) => SYMBOLS[k].icon.repeat(s.turn.dice[k] || 0)).join('')}</span></button>
         <span>${s.result.others ? `<small class="muted">anderen</small> ${signed(s.result.others)}` : signed(s.deltas[s.turn.player_id])}</span></li>`).join('')}</ul></section>` : ''}
     <div class="row">${r.finished ? '' : '<button class="btn small" data-act="stop-game">Potje nu beëindigen</button>'}<button class="btn small danger" data-act="delete-game">Potje verwijderen</button></div>`;
 }
 
 const diceGrid = (which, symbols) => `<div class="dice ${which === 'saved' ? 'small-dice' : ''}">${symbols.map((k) => { const n = draft[which][k]; return `<div class="die ${n ? 'has' : ''}">
-  <button class="add" data-act="die" data-w="${which}" data-v="${k}" data-d="1" data-key="${which}-${k}+" aria-label="${SYMBOLS[k].name} erbij"><span aria-hidden="true">${SYMBOLS[k].icon}</span>${SYMBOLS[k].name}</button>
+  <button class="add" data-act="die" data-w="${which}" data-v="${k}" data-d="1" data-key="${which}-${k}+" aria-label="${SYMBOLS[k].name} erbij">${SYMBOLS[k].icon}${SYMBOLS[k].name}</button>
   <button class="less" data-act="die" data-w="${which}" data-v="${k}" data-d="-1" data-key="${which}-${k}-" aria-label="${SYMBOLS[k].name} eraf">−</button><output>${n}</output></div>`; }).join('')}</div>`;
 
 function viewTurn(game, pid) {
@@ -187,13 +189,13 @@ function viewTurn(game, pid) {
   // De kaart van een bestaande beurt blijft kiesbaar, ook als die nu uitstaat.
   const cards = cardsFor(game.rules);
   return `<section class="panel" id="turn"><h2>${draft.editId ? 'Beurt aanpassen: ' : 'Beurt van '}${esc(player(pid).name)}</h2>
-    <button class="btn main big wide scan" data-act="scan"><span aria-hidden="true">📷</span>Scan stenen en kaart</button>
-    <h3>Kaart</h3><div class="cards">${cards.map((c) => `<button data-act="card" data-v="${c}" data-key="card-${c}" aria-pressed="${draft.card === c}"><span aria-hidden="true">${CARDS[c].icon}</span>${CARDS[c].name}</button>`).join('')}</div>
+    <button class="btn main big wide scan" data-act="scan">${ui('camera')}Scan stenen en kaart</button>
+    <h3>Kaart</h3><div class="cards">${cards.map((c) => `<button data-act="card" data-v="${c}" data-key="card-${c}" aria-pressed="${draft.card === c}">${CARDS[c].icon}${CARDS[c].name}</button>`).join('')}</div>
     ${draft.card ? `<p class="muted">${CARDS[draft.card].hint}</p>` : ''}
     <div class="row"><h3 class="grow">Eindstand van de dobbelstenen</h3><b class="num">${n}/8</b></div>${diceGrid('dice', SYMBOL_KEYS)}
-    ${draft.card && draft.card !== 'zombie' && islandPossible(draft) ? `<div class="grid"><h3>Had je bij de eerste worp al 4 of meer 💀?</h3><p class="muted">Dan ging je naar Doodskopeiland en verliezen de anderen punten.</p>
+    ${draft.card && askIsland(draft) ? `<div class="grid"><h3>Had je bij de eerste worp al 4 of meer doodskoppen?</h3><p class="muted">Dan ging je naar Doodskopeiland en verliezen de anderen punten.</p>
       <div class="seg" style="margin-top:8px"><button data-act="island" data-v="1" data-key="isl-1" aria-pressed="${draft.island === true}">Ja, eiland</button><button data-act="island" data-v="" data-key="isl-0" aria-pressed="${draft.island === false}">Nee, af</button></div></div>` : ''}
-    ${savedMatters(draft) ? `<h3>Welke stenen lagen veilig op Schateiland?</h3>${diceGrid('saved', SYMBOL_KEYS.filter((k) => k !== 'skull'))}` : ''}
+    ${savedMatters(draft) ? `<h3>Welke stenen lagen veilig op Schateiland?</h3><p class="muted">Alleen die tellen, want je bent af.</p>${diceGrid('saved', SYMBOL_KEYS.filter((k) => k !== 'skull'))}` : ''}
     <div class="result" aria-live="polite">${res ? `<strong class="num ${res.own < 0 || (!res.own && res.others < 0) ? 'neg' : ''}">${res.others ? `Anderen ${res.others > 0 ? '+' : ''}${fmt(res.others)}` : `${fmt(res.own)} punten`}</strong>${res.magic ? '<b>Piratenmagie! Dit wint het potje direct.</b>' : ''}${res.lines.map(([l, p]) => `<div><span>${l}</span><span class="num">${fmt(p)}</span></div>`).join('')}` : `<span class="muted">${problem}</span>`}</div>
     <div class="row">${draft.editId ? '<button class="btn" data-act="cancel-edit">Annuleren</button>' : `<button class="btn" data-act="clear">Leegmaken</button>`}<button class="btn main big grow" data-act="save-turn" ${problem ? 'disabled' : ''}>Beurt opslaan</button></div></section>`;
 }
@@ -218,27 +220,27 @@ function viewStats() {
     const list = st.map((s) => ({ p: s.p, v: value(s) })).filter((x) => Number.isFinite(x.v) && (min || x.v > 0));
     if (!list.length) return '';
     const best = Math[min ? 'min' : 'max'](...list.map((x) => x.v));
-    return `<div><span aria-hidden="true">${icon}</span><small>${title}</small><b>${esc(new Intl.ListFormat('nl').format(list.filter((x) => x.v === best).map((x) => x.p.name)))}</b><span class="num">${fmtValue(best)}</span></div>`;
+    return `<div>${icon.startsWith('<') ? icon : ui(icon)}<small>${title}</small><b>${esc(new Intl.ListFormat('nl').format(list.filter((x) => x.v === best).map((x) => x.p.name)))}</b><span class="num">${fmtValue(best)}</span></div>`;
   };
-  const record = (icon, title, key, f = fmt) => (rec[key] ? `<div><span aria-hidden="true">${icon}</span><small>${title}</small><b class="num">${f(rec[key].value)}</b><span>${esc(player(rec[key].player).name)} · ${day(rec[key].at)}</span></div>` : '');
+  const record = (icon, title, key, f = fmt) => (rec[key] ? `<div>${icon.startsWith('<') ? icon : ui(icon)}<small>${title}</small><b class="num">${f(rec[key].value)}</b><span>${esc(player(rec[key].player).name)} · ${day(rec[key].at)}</span></div>` : '');
   const cardKeys = Object.keys(CARDS).filter((c) => st.some((s) => s.cards[c]));
   curvePlayers ??= st.slice(0, 4).map((s) => s.id);
   const pct = (v) => `${Math.round(v * 100)}%`;
 
   return `${filters}
     <section class="panel"><h2>Records</h2><div class="awards">
-      ${record('💰', 'Beste beurt', 'turn')}${record('👑', 'Hoogste eindstand', 'game')}${record('📉', 'Meeste minpunten in een potje', 'gameMinus', (v) => `−${fmt(v)}`)}
-      ${record('💀', 'Meeste doodskoppen in een beurt', 'turnSkulls')}${record('☠️', 'Meeste doodskoppen in een potje', 'gameSkulls')}${record('🚀', 'Grootste inhaalrace', 'comeback')}
-      ${record('🥇', 'Grootste voorsprong', 'margin')}${record('⚡', 'Snelste winst', 'fastest', (v) => `${v} ${v === 1 ? 'ronde' : 'rondes'}`)}</div></section>
+      ${record(SYMBOLS.coin.icon, 'Beste beurt', 'turn')}${record('crown', 'Hoogste eindstand', 'game')}${record('down', 'Meeste minpunten in een potje', 'gameMinus', (v) => `−${fmt(v)}`)}
+      ${record(SYMBOLS.skull.icon, 'Meeste doodskoppen in een beurt', 'turnSkulls')}${record(SYMBOLS.skull.icon, 'Meeste doodskoppen in een potje', 'gameSkulls')}${record('up', 'Grootste inhaalrace', 'comeback')}
+      ${record('medal', 'Grootste voorsprong', 'margin')}${record('bolt', 'Snelste winst', 'fastest', (v) => `${v} ${v === 1 ? 'ronde' : 'rondes'}`)}</div></section>
     <section class="panel"><h2>Titels</h2><div class="awards">
-      ${award('🏴‍☠️', 'Piratenkoning: hoogste winstpercentage', (s) => s.wins / s.games, pct)}
-      ${award('🪦', 'Pechvogel: het vaakst af', (s) => s.busts / s.turns, (v) => `${pct(v)} van de beurten`)}
-      ${award('🧘', 'IJskoud: het minst vaak af', (s) => s.busts / s.turns, (v) => `${pct(v)} van de beurten`, true)}
-      ${award('🏝️', 'Schrik van de zee: schade per potje', (s) => s.damage / s.games, fmt)}
-      ${award('⛵', 'Beste kapitein: zeeslagen gewonnen', (s) => (s.shipTries ? s.shipWins / s.shipTries : NaN), pct)}
-      ${award('🧰', 'Volle schatkisten', (s) => s.fullChests, fmt)}
-      ${award('🌧️', 'Langste pechreeks', (s) => s.bustStreak, (v) => `${v} op rij af`)}
-      ${award('🍀', 'Langste geluksreeks', (s) => s.safeStreak, (v) => `${v} beurten niet af`)}</div></section>
+      ${award(CARDS.pirate.icon, 'Piratenkoning: hoogste winstpercentage', (s) => s.wins / s.games, pct)}
+      ${award('grave', 'Pechvogel: het vaakst af', (s) => s.busts / s.turns, (v) => `${pct(v)} van de beurten`)}
+      ${award('shield', 'IJskoud: het minst vaak af', (s) => s.busts / s.turns, (v) => `${pct(v)} van de beurten`, true)}
+      ${award('island', 'Schrik van de zee: schade per potje', (s) => s.damage / s.games, fmt)}
+      ${award('wheel', 'Beste kapitein: zeeslagen gewonnen', (s) => (s.shipTries ? s.shipWins / s.shipTries : NaN), pct)}
+      ${award(CARDS.chest.icon, 'Volle schatkisten', (s) => s.fullChests, fmt)}
+      ${award('rain', 'Langste pechreeks', (s) => s.bustStreak, (v) => `${v} op rij af`)}
+      ${award('clover', 'Langste geluksreeks', (s) => s.safeStreak, (v) => `${v} beurten niet af`)}</div></section>
     <div class="seg" role="group" aria-label="Weergave"><button data-act="norm" data-v="1" data-key="n1" aria-pressed="${perGame}">Gemiddeld per potje</button><button data-act="norm" data-v="" data-key="n0" aria-pressed="${!perGame}">Totaal</button></div>
     ${metric('Punten', 'points')}${metric('Minpunten', 'minus')}<p class="muted">Minpunten zijn verloren zeeslagen, verbroken vrede en wat je kwijtraakt door andermans Doodskopeiland.</p>
     ${metric('Doodskoppen gegooid', 'skulls', '', 1)}${metric('Keren af', 'busts', '', 1)}
@@ -248,7 +250,7 @@ function viewStats() {
     <section class="panel"><h2>Wie trekt welke kaart?</h2><ul class="list">${st.map((s) => { const top = Math.max(...Object.values(s.cards), 0); const fav = Object.keys(s.cards).filter((c) => s.cards[c] === top); return `<li>${dot(s.p)}<b class="grow">${esc(s.p.name)}</b><span>${top ? `${fav.slice(0, 2).map((c) => `${CARDS[c].icon} ${CARDS[c].name}`).join(' en ')}${fav.length > 2 ? ` +${fav.length - 2}` : ''} <span class="muted">${top}×</span>` : '–'}</span></li>`; }).join('')}</ul>
       <details class="table-view"><summary>Alle kaarten, in % van de beurten</summary><div class="scroll"><table><tr><th>Kaart</th>${st.map((s) => `<th>${esc(s.p.name)}</th>`).join('')}</tr>
       ${cardKeys.map((c) => `<tr><th>${CARDS[c].name}</th>${st.map((s) => { const n = s.cards[c] || 0; return `<td class="${n && n === Math.max(...Object.values(s.cards)) ? 'top' : ''}">${s.turns ? pct(n / s.turns) : '–'}</td>`; }).join('')}</tr>`).join('')}</table></div></details></section>
-    <section class="panel"><h2>Per speler</h2><div class="scroll"><table><tr><th>Speler</th><th>Potjes</th><th>Winst</th><th>Gem. eindstand</th><th>Punten per beurt</th><th>Beste beurt</th><th>Beste potje</th><th>Slechtste potje</th><th>💀 per beurt</th><th>Af</th><th>Eiland</th></tr>
+    <section class="panel"><h2>Per speler</h2><div class="scroll"><table><tr><th>Speler</th><th>Potjes</th><th>Winst</th><th>Gem. eindstand</th><th>Punten per beurt</th><th>Beste beurt</th><th>Beste potje</th><th>Slechtste potje</th><th>Doodskoppen per beurt</th><th>Af</th><th>Eiland</th></tr>
       ${st.sort((a, b) => b.wins / b.games - a.wins / a.games).map((s) => `<tr><td>${esc(s.p.name)}</td><td>${s.games}</td><td>${pct(s.wins / s.games)}</td><td>${fmt(s.points / s.games)}</td><td>${s.turns ? fmt(s.earned / s.turns) : '–'}</td><td>${fmt(s.bestTurn)}</td><td>${fmt(s.bestGame)}</td><td>${fmt(s.worstGame)}</td><td>${s.turns ? dec(s.skulls / s.turns) : '–'}</td><td>${s.turns ? pct(s.busts / s.turns) : '–'}</td><td>${s.islands}</td></tr>`).join('')}</table></div></section>`;
 }
 
@@ -265,7 +267,7 @@ function viewComp() {
     <div class="row"><button class="btn small" data-act="rename-comp">Naam wijzigen</button><button class="btn small" data-act="close-comp">${c.archived ? 'Heropenen' : 'Afsluiten'}</button></div></section>
     <section class="panel"><div class="row"><h2 class="grow">Stand</h2><span class="muted">${results.length} ${results.length === 1 ? 'potje' : 'potjes'}</span></div>
     ${table.length ? `<div class="scroll"><table><tr><th>#</th><th style="text-align:left">Speler</th><th>Score</th><th>Potjes</th><th>Winst</th><th>Gem. klassering</th><th>Gem. punten</th></tr>
-      ${table.map((s, i) => `<tr><td>${['🥇', '🥈', '🥉'][i] || i + 1}</td><td style="text-align:left"><b>${esc(player(s.id).name)}</b></td><td class="top">${dec(s.rating)}</td><td>${s.games}</td><td>${Math.round(s.winRate * 100)}%</td><td>${dec(s.avgPlacement)}</td><td>${fmt(s.avgPoints)}</td></tr>`).join('')}</table></div>`
+      ${table.map((s, i) => `<tr><td><span class="rank r${i}">${i + 1}</span></td><td style="text-align:left"><b>${esc(player(s.id).name)}</b></td><td class="top">${dec(s.rating)}</td><td>${s.games}</td><td>${Math.round(s.winRate * 100)}%</td><td>${dec(s.avgPlacement)}</td><td>${fmt(s.avgPoints)}</td></tr>`).join('')}</table></div>`
       : '<p class="muted">Nog geen potjes in deze competitie. Kies hem bij het starten van een nieuw potje.</p>'}</section>
     <section class="panel"><h2>Zo telt de score</h2><p>Per potje krijg je 0 tot 100: het percentage tegenstanders dat je voorbleef. Winnen is altijd 100, laatste worden 0, met hoeveel spelers je ook bent.</p>
     <p>De score is het gemiddelde per potje. Vaker spelen levert dus geen voordeel op. Iedereen begint met ${PRIOR_GAMES} neutrale potjes van 50, zodat één gelukkige winst je niet meteen bovenaan zet. Hoe meer je speelt, hoe minder die meetellen.</p></section>${add}`;
@@ -328,6 +330,26 @@ const startSetup = (ids = [], from = null) => {
   tab = 'play';
 };
 const game = () => S().games.find((g) => g.id === gameId);
+
+/** Slaat de ingevulde beurt op en laat zien wat het opleverde, met een knop om het te herstellen. */
+async function saveDraft() {
+  if (!draft || turnProblem(draft)) return false;
+  const g = game(), turns = turnsOf(gameId), t0 = draft;
+  const old = turns.find((t) => t.id === t0.editId);
+  const t = {
+    id: old?.id || crypto.randomUUID(), game_id: gameId, seq: t0.seq, player_id: old?.player_id || replay(g, turns).nextPlayer,
+    card: t0.card, dice: { ...t0.dice }, saved: savedMatters(t0) ? { ...t0.saved } : null,
+    island: askIsland(t0) ? t0.island : null, scanned: t0.scanned, created_at: old?.created_at || new Date().toISOString(),
+  };
+  if (!(await run(() => store.push('turn', t)))) return false;
+  draft = null;
+  render();
+  scrollTo(0, 0);
+  const res = scoreTurn(t, g.rules, g.player_ids.length);
+  const text = res.others ? `anderen ${res.others > 0 ? '+' : ''}${fmt(res.others)}` : `${res.own > 0 ? '+' : ''}${fmt(res.own)}`;
+  toast(`${player(t.player_id).name}: ${text} (${CARDS[t.card].name})`, `<button data-act="fix-turn" data-v="${t.id}">Aanpassen</button>`);
+  return true;
+}
 
 // ---------- acties ----------
 const actions = {
@@ -421,16 +443,13 @@ const actions = {
   clear() { draft = null; render(); },
   'edit-turn'(v) { const t = turnsOf(gameId).find((x) => x.id === v); draft = newDraft(game(), t.seq, t); render(); $('turn').scrollIntoView(); },
   'cancel-edit'() { draft = null; render(); },
-  async 'save-turn'() {
-    if (turnProblem(draft)) return;
-    const turns = turnsOf(gameId);
-    const old = turns.find((t) => t.id === draft.editId);
-    const t = {
-      id: old?.id || crypto.randomUUID(), game_id: gameId, seq: draft.seq, player_id: old?.player_id || replay(game(), turns).nextPlayer,
-      card: draft.card, dice: { ...draft.dice }, saved: savedMatters(draft) ? { ...draft.saved } : null,
-      island: islandPossible(draft) ? draft.island : null, scanned: draft.scanned, created_at: old?.created_at || new Date().toISOString(),
-    };
-    if (await run(() => store.push('turn', t))) { draft = null; render(); scrollTo(0, 0); }
+  'save-turn'() { saveDraft(); },
+  'fix-turn'(v) {
+    $('toast').textContent = '';
+    const t = S().turns.find((x) => x.id === v);
+    if (!t) return toast('Deze beurt is al gewist.');
+    tab = 'play'; setup = null; gameId = t.game_id;
+    actions['edit-turn'](v);
   },
   async undo() {
     const g = game();
@@ -528,6 +547,7 @@ async function scanDialog() {
   const target = draft;
   const cards = cardsFor(game().rules);
   let open = true, session = 0, stopCamera = null, stopWatch = null, items = [], picking = null;
+  let island = null, checked = false; // checked: de speler is zelf aan het verbeteren
   d.className = 'camera';
   d.addEventListener('close', () => { open = false; stopWatch?.(); stopCamera?.(); d.className = ''; d.innerHTML = ''; d.onclick = null; }, { once: true });
 
@@ -548,7 +568,7 @@ async function scanDialog() {
     const take = () => read(video, video.videoWidth, video.videoHeight);
     stopWatch = watch(video, d.querySelector('.view canvas'), (f) => {
       const text = f.dice.length || f.card
-        ? `${f.dice.length} van de 8 stenen · ${f.card ? 'kaart gevonden' : 'nog geen kaart'}`
+        ? `${f.dice.length} van de 8 stenen · ${f.saved.includes(true) ? `Schateiland met ${f.saved.filter(Boolean).length} veilig` : f.card ? 'kaart gevonden' : 'nog geen kaart'}`
         : 'Houd de telefoon recht boven de stenen en de kaart.';
       if (status.textContent !== text) status.textContent = text;
     }, take);
@@ -576,52 +596,85 @@ async function scanDialog() {
     session++;
     stopCamera?.(); stopCamera = null;
     const known = { die: prepare([...DICE, ...S().samples], 'die'), card: prepare(S().samples.filter((s) => cards.includes(s.label)), 'card') };
-    items = [...shot.dice.slice(0, 12).map((q) => ['die', q, readDie(shot.img, q)]), ...(shot.card ? [['card', shot.card, { bytes: readCard(shot.img, shot.card) }]] : [])].filter(([, , r]) => r).map(([kind, q, { bytes, unclear }]) => {
-      const r = classify(bytes, known[kind], kind);
-      // De drie schepen verschillen alleen in het aantal sabels: dat vragen we altijd.
-      const ship = kind === 'card' && isShip(r.label);
-      return { kind, bytes, img: thumb(shot.canvas, q), guess: ship ? null : r.label, label: ship ? null : r.label, sure: r.sure && !ship && !unclear, ship };
+    items = shot.dice.slice(0, 12).map((q, i) => ['die', q, readDie(shot.img, q), shot.saved[i]]).filter(([, , r]) => r).map(([kind, q, { bytes, unclear }, saved]) => {
+      const r = classify(bytes, known.die, 'die');
+      return { kind, bytes, img: thumb(shot.canvas, q), guess: r.label, label: r.label, sure: r.sure && !unclear, saved };
     });
-    // Zonder gevonden kaart kan hij hier alsnog gekozen worden.
+    // Alleen op Schateiland mogen stenen liggen, dus dan is de kaart meteen bekend.
+    const chest = shot.saved.includes(true);
     if (!shot.card) items.push({ kind: 'card', label: null });
-    picking = items.findIndex((i) => !i.label);
-    review();
+    else if (chest) items.push({ kind: 'card', img: thumb(shot.canvas, shot.card), label: 'chest', guess: 'chest', sure: true });
+    else {
+      const bytes = readCard(shot.img, shot.card), r = classify(bytes, known.card, 'card');
+      // De drie schepen verschillen alleen in het aantal sabels: dat vragen we altijd.
+      const ship = isShip(r.label);
+      items.push({ kind: 'card', bytes, img: thumb(shot.canvas, shot.card), guess: ship ? null : r.label, label: ship ? null : r.label, sure: r.sure && !ship, ship });
+    }
+    island = null; checked = false;
+    next();
+  };
+
+  /** De beurt zoals hij nu in beeld staat. */
+  const turn = () => {
+    const dice = emptyDice(), saved = emptyDice();
+    const card = items.find((i) => i.kind === 'card')?.label || null;
+    for (const it of items) if (it.kind === 'die' && it.label) {
+      dice[it.label]++;
+      if (it.saved && it.label !== 'skull') saved[it.label]++;
+    }
+    return { card, dice, saved: card === 'chest' ? saved : emptyDice(), island };
   };
 
   const review = () => {
     d.className = 'review';
-    const dice = items.filter((i) => i.kind === 'die');
-    const open1 = items[picking];
+    const t = turn(), dice = items.filter((i) => i.kind === 'die');
+    const open1 = items[picking], left = items.filter((i) => !i.label).length;
+    const island1 = !left && askIsland(t), keep = !left && savedMatters(t);
     const tile = (it) => {
       const i = items.indexOf(it), info = it.kind === 'die' ? SYMBOLS[it.label] : CARDS[it.label];
-      return `<button class="tile ${it.label ? (it.sure || it.touched ? '' : 'doubt') : 'empty'}" data-x="tile" data-i="${i}" aria-pressed="${i === picking}">${it.img ? `<img src="${it.img}" alt="">` : ''}<span>${it.label ? `${info.icon}<small>${info.name}</small>` : '?'}</span></button>`;
+      const safe = keep && it.kind === 'die' && it.saved && it.label !== 'skull';
+      return `<button class="tile ${it.label ? (it.sure || it.touched ? '' : 'doubt') : 'empty'} ${safe ? 'safe' : ''}" data-x="tile" data-i="${i}" aria-pressed="${i === picking}">${it.img ? `<img src="${it.img}" alt="">` : ''}<span>${it.label ? `${info.icon}<small>${info.name}</small>` : '?'}</span></button>`;
     };
-    const left = items.filter((i) => i.kind === 'die' && !i.label).length;
     const options = !open1 ? [] : open1.kind === 'die' ? SYMBOL_KEYS.map((k) => [k, SYMBOLS[k]]) : (open1.ship ? cards.filter(isShip) : cards).map((k) => [k, CARDS[k]]);
+    const problem = turnProblem(t);
+    const res = problem ? null : scoreTurn(t, game().rules, game().player_ids.length);
+    const total = res && (res.others ? `anderen ${fmt(res.others)}` : `${fmt(res.own)} punten`);
     d.innerHTML = `<div class="body"><h2>Klopt dit?</h2>
       ${items.some((i) => i.bytes && !i.guess && !i.ship) ? '<p class="note">Wat de app nog niet kent, wijs je één keer aan. Daarna herkent hij het zelf.</p>' : ''}
       <div class="tiles">${dice.map(tile).join('')}</div>${items.filter((i) => i.kind === 'card').map(tile).join('')}
-      ${dice.length !== 8 ? `<p class="muted">${dice.length} stenen gevonden in plaats van 8. ${dice.length < 8 ? 'Vul de rest zo zelf aan, of scan opnieuw.' : 'Tik een vlak aan dat geen steen is en kies “Geen steen”.'}</p>` : ''}
-      ${open1 ? `<h3>${open1.kind === 'die' ? 'Welk symbool ligt boven?' : open1.ship ? 'Hoeveel sabels staan er op het schip?' : 'Welke kaart is dit?'}</h3><div class="options">${options.map(([k, v]) => `<button data-x="label" data-v="${k}" aria-pressed="${open1.label === k}"><span aria-hidden="true">${v.icon}</span>${v.name}</button>`).join('')}
-        ${open1.kind === 'die' ? '<button data-x="drop"><span aria-hidden="true">✕</span>Geen steen</button>' : open1.ship ? '<button data-x="noship"><span aria-hidden="true">↩</span>Andere kaart</button>' : ''}</div>` : '<p class="muted">Niet goed? Tik op een steen of kaart om het te verbeteren.</p>'}
-      <div class="row"><button class="btn" data-x="again">Opnieuw</button><button class="btn main big grow" data-x="ok" ${left ? 'disabled' : ''}>${left ? `Nog ${left} aanwijzen` : 'Overnemen'}</button></div></div>`;
+      ${dice.length !== 8 ? `<p class="muted">${dice.length} stenen gevonden in plaats van 8. ${dice.length < 8 ? 'Scan opnieuw, of vul de rest zelf aan.' : 'Tik een vlak aan dat geen steen is en kies “Geen steen”.'}</p>` : ''}
+      ${open1 ? `<h3>${open1.kind === 'die' ? 'Welk symbool ligt boven?' : open1.ship ? 'Welk getal staat er op het schip?' : 'Welke kaart is dit?'}</h3><div class="options">${options.map(([k, v]) => `<button data-x="label" data-v="${k}" aria-pressed="${open1.label === k}">${v.icon}${v.name}</button>`).join('')}
+        ${open1.kind === 'die' ? `<button data-x="drop">${ui('close')}Geen steen</button>` : open1.ship ? `<button data-x="noship">${ui('back')}Andere kaart</button>` : ''}</div>`
+        : island1 && dice.length === 8 ? `<h3>Lagen er bij de eerste worp al 4 of meer doodskoppen?</h3><div class="row"><button class="btn big grow" data-x="island" data-v="1" aria-pressed="${island === true}">Ja, eiland</button><button class="btn big grow" data-x="island" data-v="" aria-pressed="${island === false}">Nee, af</button></div>` : ''}
+      ${keep && !open1 && (!island1 || island === false) ? `<h3>Welke stenen lagen veilig op Schateiland?</h3><p class="muted">Je bent af, dus alleen die tellen. Tik ze aan.</p>
+        <div class="options">${dice.filter((i) => i.label !== 'skull').map((it) => `<button data-x="safe" data-i="${items.indexOf(it)}" aria-pressed="${Boolean(it.saved)}">${SYMBOLS[it.label].icon}${it.saved ? 'veilig' : 'niet'}</button>`).join('')}</div>` : ''}
+      <div class="row"><button class="btn" data-x="again">Opnieuw</button>${res ? `<button class="btn main big grow" data-x="ok">Opslaan: ${total}</button>` : left ? '' : dice.length === 8 ? '' : '<button class="btn main big grow" data-x="fill">Zelf aanvullen</button>'}</div></div>`;
   };
-  const next = () => { picking = items.findIndex((i) => !i.label); review(); };
 
-  const accept = () => {
+  /** Slaat meteen op als alles zeker is; anders blijft er één scherm over om te controleren. */
+  const next = () => {
+    picking = items.findIndex((i) => !i.label);
+    const t = turn();
+    const sure = !checked && picking < 0 && items.every((i) => i.sure || i.touched) && !turnProblem(t);
+    // Af op Schateiland zonder stenen op de kaart: misschien lagen ze ernaast.
+    if (sure && !(savedMatters(t) && !countDice(t.saved))) return accept(false);
+    review();
+  };
+
+  const accept = async (confirmed) => {
     // Ondertussen kan iemand anders deze beurt al hebben opgeslagen.
     if (draft !== target) { d.close(); return toast('Deze beurt is al door iemand anders ingevoerd.'); }
-    const dice = emptyDice();
-    for (const it of items) if (it.kind === 'die') dice[it.label]++;
-    if (countDice(dice) > 8) return toast('Dat zijn meer dan 8 stenen.');
-    const card = items.find((i) => i.kind === 'card')?.label;
-    Object.assign(draft, { dice, saved: emptyDice(), island: null, scanned: true });
-    if (card) draft.card = card;
-    const taught = items.filter((i) => i.bytes);
+    const t = turn();
+    if (countDice(t.dice) > 8) return toast('Dat zijn meer dan 8 stenen.');
+    Object.assign(draft, t, { card: t.card || draft.card, scanned: true });
+    // Leer alleen van wat iemand heeft gezien of aangewezen.
+    const taught = items.filter((i) => i.bytes && (confirmed || i.touched));
     d.close();
-    render();
-    $('turn')?.scrollIntoView();
-    toast(countDice(dice) < 8 ? 'Vul de ontbrekende stenen aan.' : card ? 'Overgenomen. Controleer en sla op.' : 'Kies nog de kaart.');
+    if (!(await saveDraft())) {
+      render();
+      $('turn')?.scrollIntoView();
+      if (draft && turnProblem(draft)) toast(`${turnProblem(draft)}.`);
+    }
     learn(taught);
   };
 
@@ -633,11 +686,14 @@ async function scanDialog() {
       close: () => d.close(),
       shoot: () => { const v = d.querySelector('video'); read(v, v.videoWidth, v.videoHeight); },
       again: () => startCamera(),
-      tile: () => { picking = picking === Number(b.dataset.i) ? -1 : Number(b.dataset.i); review(); },
+      tile: () => { checked = true; picking = picking === Number(b.dataset.i) ? -1 : Number(b.dataset.i); review(); },
       label: () => { it.label = b.dataset.v; it.touched = true; next(); },
       drop: () => { items.splice(picking, 1); next(); },
       noship: () => { it.ship = false; review(); },
-      ok: accept,
+      island: () => { island = Boolean(b.dataset.v); next(); },
+      safe: () => { const s1 = items[Number(b.dataset.i)]; checked = true; s1.saved = !s1.saved; review(); },
+      fill: () => accept(true),
+      ok: () => accept(true),
     })[b.dataset.x]();
   };
   d.showModal();
@@ -683,6 +739,7 @@ async function handleInvite() {
 }
 addEventListener('hashchange', handleInvite);
 
+document.body.insertAdjacentHTML('afterbegin', SPRITE);
 chartHover($('view'));
 if (!(await handleInvite())) {
   const g = db.currentGroup();

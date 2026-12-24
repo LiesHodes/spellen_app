@@ -1,30 +1,32 @@
 // Spelregels van 1000 Bommen & Granaten. Puur rekenwerk, geen DOM of netwerk.
+// icon is kant-en-klare SVG-tekst.
+import { dieIcon, cardIcon } from './icons.js';
 
 export const SYMBOLS = {
-  coin: { name: 'Munt', icon: '🪙' },
-  diamond: { name: 'Diamant', icon: '💎' },
-  saber: { name: 'Sabel', icon: '⚔️' },
-  monkey: { name: 'Aap', icon: '🐒' },
-  parrot: { name: 'Papegaai', icon: '🦜' },
-  skull: { name: 'Doodskop', icon: '💀' },
+  coin: { name: 'Munt', icon: dieIcon('coin') },
+  diamond: { name: 'Diamant', icon: dieIcon('diamond') },
+  saber: { name: 'Sabel', icon: dieIcon('saber') },
+  monkey: { name: 'Aap', icon: dieIcon('monkey') },
+  parrot: { name: 'Papegaai', icon: dieIcon('parrot') },
+  skull: { name: 'Doodskop', icon: dieIcon('skull') },
 };
 export const SYMBOL_KEYS = Object.keys(SYMBOLS);
 
 export const CARDS = {
-  chest: { name: 'Schateiland', icon: '🏝️', hint: 'Leg dobbelstenen veilig op de kaart; die tellen ook als je af bent.' },
-  pirate: { name: 'Piraat', icon: '🏴‍☠️', hint: 'Alle punten van deze beurt tellen dubbel.' },
-  guardian: { name: 'Waarzegster', icon: '🔮', hint: 'Je mag één keer een doodskop opnieuw gooien.' },
-  animals: { name: 'Dieren', icon: '🐒🦜', hint: 'Apen en papegaaien tellen samen als één combinatie.' },
-  coin: { name: 'Gouden munt', icon: '🪙', hint: 'Je begint met één extra munt.' },
-  diamond: { name: 'Diamant', icon: '💎', hint: 'Je begint met één extra diamant.' },
-  skull1: { name: '1 doodskop', icon: '💀', hint: 'Je begint met één doodskop.' },
-  skull2: { name: '2 doodskoppen', icon: '💀💀', hint: 'Je begint met twee doodskoppen.' },
-  ship2: { name: 'Piratenschip 2', icon: '⛵ 2⚔️', hint: 'Minstens 2 sabels: +300. Mislukt: −300.' },
-  ship3: { name: 'Piratenschip 3', icon: '⛵ 3⚔️', hint: 'Minstens 3 sabels: +500. Mislukt: −500.' },
-  ship4: { name: 'Piratenschip 4', icon: '⛵ 4⚔️', hint: 'Minstens 4 sabels: +1000. Mislukt: −1000.' },
-  shipwreck: { name: 'Schipbreuk', icon: '🌊', hint: 'Maximaal 2 worpen. Alleen munten en diamanten tellen, en die tellen dubbel.', special: true },
-  peace: { name: 'Vrede', icon: '🕊️', hint: 'Zonder sabels tellen je punten dubbel. Elke sabel kost punten.', special: true },
-  zombie: { name: 'Zombie-aanval', icon: '🧟', hint: 'Gooi door tot er alleen sabels en doodskoppen liggen. 5 of meer sabels wint.', special: true },
+  chest: { name: 'Schateiland', icon: cardIcon('chest'), hint: 'Leg dobbelstenen veilig op de kaart; die tellen ook als je af bent.' },
+  pirate: { name: 'Piraat', icon: cardIcon('pirate'), hint: 'Alle punten van deze beurt tellen dubbel.' },
+  guardian: { name: 'Waarzegster', icon: cardIcon('guardian'), hint: 'Je mag één keer een doodskop opnieuw gooien.' },
+  animals: { name: 'Dieren', icon: cardIcon('animals'), hint: 'Apen en papegaaien tellen samen als één combinatie.' },
+  coin: { name: 'Gouden munt', icon: cardIcon('coin'), hint: 'Je begint met één extra munt.' },
+  diamond: { name: 'Diamant', icon: cardIcon('diamond'), hint: 'Je begint met één extra diamant.' },
+  skull1: { name: '1 doodskop', icon: cardIcon('skull1'), hint: 'Je begint met één doodskop.' },
+  skull2: { name: '2 doodskoppen', icon: cardIcon('skull2'), hint: 'Je begint met twee doodskoppen.' },
+  ship2: { name: 'Piratenschip 2', icon: cardIcon('ship2'), hint: 'Minstens 2 sabels: +300. Mislukt: −300.' },
+  ship3: { name: 'Piratenschip 3', icon: cardIcon('ship3'), hint: 'Minstens 3 sabels: +500. Mislukt: −500.' },
+  ship4: { name: 'Piratenschip 4', icon: cardIcon('ship4'), hint: 'Minstens 4 sabels: +1000. Mislukt: −1000.' },
+  shipwreck: { name: 'Schipbreuk', icon: cardIcon('shipwreck'), hint: 'Maximaal 2 worpen. Alleen munten en diamanten tellen, en die tellen dubbel.', special: true },
+  peace: { name: 'Vrede', icon: cardIcon('peace'), hint: 'Zonder sabels tellen je punten dubbel. Elke sabel kost punten.', special: true },
+  zombie: { name: 'Zombie-aanval', icon: cardIcon('zombie'), hint: 'Gooi door tot er alleen sabels en doodskoppen liggen. 5 of meer sabels wint.', special: true },
 };
 export const CARD_KEYS = Object.keys(CARDS);
 export const SPECIAL_CARDS = CARD_KEYS.filter((c) => CARDS[c].special);
@@ -69,9 +71,12 @@ export const totalSkulls = (t) => (t.dice?.skull || 0) + cardSkulls(t.card);
 export const islandPossible = (t) =>
   totalSkulls(t) >= 4 && !SHIPS[t.card] && t.card !== 'shipwreck' && t.card !== 'zombie';
 
+// Wie al stenen veilig heeft liggen, was niet meteen bij de eerste worp op Doodskopeiland.
+export const askIsland = (t) => islandPossible(t) && !(t.card === 'chest' && countDice(t.saved) > 0);
+
 // Bij Schateiland tellen de stenen op de kaart mee als je af bent.
 export const savedMatters = (t) =>
-  t.card === 'chest' && totalSkulls(t) >= 3 && !(islandPossible(t) && t.island !== false);
+  t.card === 'chest' && totalSkulls(t) >= 3 && !(askIsland(t) && t.island !== false);
 
 /** Geeft een Nederlandse foutmelding, of null als de beurt compleet is. */
 export function turnProblem(t) {
@@ -79,9 +84,9 @@ export function turnProblem(t) {
   const n = countDice(t.dice);
   if (n !== 8) return n < 8 ? `Nog ${8 - n} dobbelste${8 - n === 1 ? 'en' : 'nen'}` : `${n - 8} dobbelste${n === 9 ? 'en' : 'nen'} te veel`;
   if (t.card === 'zombie' && t.dice.skull + t.dice.saber !== 8) return 'Alleen sabels en doodskoppen mogen over zijn';
-  if (islandPossible(t) && typeof t.island !== 'boolean') return 'Beantwoord de vraag over Doodskopeiland';
+  if (askIsland(t) && typeof t.island !== 'boolean') return 'Beantwoord de vraag over Doodskopeiland';
   if (savedMatters(t) && SYMBOL_KEYS.some((s) => s !== 'skull' && (t.saved?.[s] || 0) > (t.dice[s] || 0)))
-    return 'Er liggen meer stenen op de kaart dan je gegooid hebt';
+    return 'Er liggen meer stenen op Schateiland dan je gegooid hebt';
   return null;
 }
 
@@ -125,10 +130,10 @@ export function scoreTurn(t, rules, playerCount) {
     return out('zombieLoss', 0, each, [['Zombies winnen: elke tegenstander', each]]);
   }
 
-  if (islandPossible(t) && t.island) {
+  if (askIsland(t) && t.island) {
     let each = -100 * skulls * (card === 'pirate' ? 2 : 1);
     if (card === 'peace' && dice.saber > 0) each = 0;
-    return out('island', 0, each, [[`Doodskopeiland met ${skulls} 💀: elke tegenstander`, each]]);
+    return out('island', 0, each, [[`Doodskopeiland met ${skulls} ${SYMBOLS.skull.icon}: elke tegenstander`, each]]);
   }
 
   if (card === 'shipwreck') {
@@ -141,7 +146,7 @@ export function scoreTurn(t, rules, playerCount) {
 
   if (card === 'peace' && dice.saber > 0) {
     const p = -dice.saber * (rules.peacePenalty ?? 1000);
-    return out('peaceFail', p, 0, [[`Vrede verbroken: ${dice.saber} ⚔️`, p]]);
+    return out('peaceFail', p, 0, [[`Vrede verbroken: ${dice.saber} ${SYMBOLS.saber.icon}`, p]]);
   }
 
   const ship = SHIPS[card];

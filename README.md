@@ -26,7 +26,11 @@ Zonder AI en zonder internet: de app vergelijkt beelden op je eigen toestel.
 2. Van elke steen leest de app het symbool op de bovenkant: de vorm van de lijnen en de kleur van de inkt, in elke draairichting. De zes symbolen zitten al in de app (`docs/js/samples.js`).
 3. Een kaart die de app nog niet kent, wijs je één keer aan. Dat voorbeeld geldt voor de hele groep. Hetzelfde geldt voor stenen met andere symbolen.
 
-Tips: houd de telefoon recht boven de tafel en gebruik geen witte ondergrond. Een steen die schuin tegen een rand ligt kan de app als twijfel aangeven. Bij een Piratenschip vraagt de app altijd om het aantal sabels. Stenen op Schateiland geef je met de hand aan.
+Tips: houd de telefoon recht boven de tafel en gebruik geen witte ondergrond. Een steen die schuin tegen een rand ligt kan de app als twijfel aangeven. Bij een Piratenschip vraagt de app altijd om het aantal sabels.
+
+**Schateiland:** leg de stenen die je veilig stelt op de kaart en laat ze daar liggen bij het scannen. Alleen op Schateiland mogen stenen liggen, dus de app weet dan welke kaart het is en welke stenen meetellen als je af bent. Ben je af en ligt er niets op de kaart, dan vraagt de app welke stenen veilig waren.
+
+**Opslaan:** is alles duidelijk herkend, dan slaat de app de beurt meteen op en gaat de volgende speler verder. In de melding staat hoeveel punten het waren, met een knop “Aanpassen”. De app vraagt alleen iets als hij twijfelt, een kaart voor het eerst ziet, het aantal sabels van een schip moet weten, of als het Doodskopeiland kan zijn.
 
 ## Installeren
 
@@ -61,4 +65,4 @@ npm start
 npm test
 ```
 
-`tests/db.mjs` test de databasefuncties tegen een lege lokale Postgres. Spelregels staan in `docs/js/rules.js`, beeldherkenning in `docs/js/vision.js`, statistieken in `docs/js/stats.js`.
+`tests/db.mjs` test de databasefuncties tegen een lege lokale Postgres. Spelregels staan in `docs/js/rules.js`, beeldherkenning in `docs/js/vision.js`, de getekende symbolen in `docs/js/icons.js`, statistieken in `docs/js/stats.js`.
