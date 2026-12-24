@@ -26,7 +26,7 @@ Zonder AI en zonder internet: de app vergelijkt beelden op je eigen toestel.
 2. Van elke steen leest de app het symbool op de bovenkant: de vorm van de lijnen en de kleur van de inkt, in elke draairichting. De zes symbolen zitten al in de app (`docs/js/samples.js`).
 3. Een kaart die de app nog niet kent, wijs je één keer aan. Dat voorbeeld geldt voor de hele groep. Hetzelfde geldt voor stenen met andere symbolen.
 
-Tips: houd de telefoon recht boven de tafel en gebruik geen witte ondergrond. Een steen die schuin tegen een rand ligt kan de app als twijfel aangeven. Bij een Piratenschip vraagt de app altijd om het aantal sabels.
+Tips: houd de telefoon recht boven de tafel en gebruik geen witte ondergrond. Een steen die schuin tegen een rand ligt kan de app als twijfel aangeven. Bij een Piratenschip telt de app zelf de sabels bovenaan de kaart; alleen als die niet goed te zien zijn vraagt hij om het aantal.
 
 Stenen mogen tegen elkaar aan liggen, maar niet over elkaar. Mist er één of twee, dan wijs je alleen die aan. Een gedekte stapel naast de open kaart wordt overgeslagen; gaat dat toch mis, kies dan één keer “Gedekte stapel”.
 

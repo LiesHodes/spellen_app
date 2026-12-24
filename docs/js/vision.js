@@ -759,3 +759,75 @@ export function nameDie(img, quad, close, prepared) {
   }
   return best;
 }
+
+// Sabels bovenaan een zeeslagkaart, in kaartpunten (32 breed): afstand tussen twee sabels en breedte van één.
+const SABER = { step: 6.3, wide: 4.6, sure: { fit: 0.6, lead: 0.35, light: 14 } };
+
+// Zeeslagkaart rechtop: verschil in lichtheid tussen regel y en de regel er recht tegenover (zeilen donker, horizon licht).
+const UPRIGHT = [30, 22, 22, 28, 23, 19, -4, -24, -27, -17, -17, -24, -21, -14, -17, -21, -29, -32, -25, -9, -6, -8, -4, 2];
+
+/**
+ * Telt de witte sabels op een zeeslagkaart (2, 3 of 4 naast elkaar, gecentreerd).
+ * De zeilen en de horizon wijzen de bovenkant aan; daar staan de sabels.
+ * Geeft { count, sure }; bij weerschijn of een scheve uitsnede is sure false.
+ */
+export function countSabers(bytes) {
+  const { w, h } = CARD, none = { count: null, sure: false };
+  const get = (x, y, c, flip) => bytes[(flip ? (h - 1 - y) * w + (w - 1 - x) : y * w + x) * 3 + c];
+  // Boven of onder: vergelijk de lichtheid van elke regel met die van de regel er recht tegenover.
+  const level = Array.from({ length: h }, (_, y) => { let s = 0; for (let x = 4; x < 28; x++) s += get(x, y, 0, false); return s; });
+  const skew = UPRIGHT.map((_, y) => level[y] - level[h - 1 - y]);
+  const like = skew.reduce((s, v, y) => s + v * UPRIGHT[y], 0) / (Math.hypot(...skew) * Math.hypot(...UPRIGHT) + 1e-6);
+  if (Math.abs(like) < 0.6) return none;
+  const flip = like < 0;
+
+  // Per aantal: hoe goed past een rij van zoveel witte blokken op een vloeiend verlopende lucht?
+  const best = {};
+  for (let top = 0; top <= 3; top++) {
+    const line = Array.from({ length: w }, (_, x) => { let s = 0; for (let y = top; y < top + 5; y++) s += get(x, y, 0, flip); return s / 5; });
+    for (const count of [2, 3, 4]) for (const k of [0.95, 1, 1.05]) for (let mid = 14; mid <= 17.5; mid += 0.5) {
+      const row = line.map((_, x) => {
+        let v = 0;
+        for (let i = 0; i < count; i++) v = Math.max(v, Math.min(1, Math.max(0, SABER.wide / 2 + 0.5 - Math.abs(x - mid - (i - (count - 1) / 2) * SABER.step * k))));
+        return v;
+      });
+      const r = fitRow(line, row);
+      if (r.light > 0 && (!best[count] || r.fit > best[count].fit)) best[count] = r;
+    }
+  }
+  const [first, second] = Object.entries(best).sort((a, b) => b[1].fit - a[1].fit);
+  if (!first) return none;
+  const { fit, lead, light } = SABER.sure;
+  return { count: Number(first[0]), fit: first[1].fit, light: first[1].light, lead: first[1].fit - (second?.[1].fit ?? 0),
+    sure: first[1].fit >= fit && first[1].light >= light && first[1].fit - (second?.[1].fit ?? 0) >= lead };
+}
+
+/** Deel van de variatie dat de rij verklaart, nadat een vloeiend verloop (kwadratisch) uit beide is gehaald. */
+function fitRow(line, row) {
+  const n = line.length, basis = [];
+  const project = (v) => { for (const b of basis) { const d = v.reduce((s, x, i) => s + x * b[i], 0); v = v.map((x, i) => x - d * b[i]); } return v; };
+  for (const p of [0, 1, 2]) {
+    const v = project(line.map((_, i) => ((i - (n - 1) / 2) / n) ** p)), len = Math.hypot(...v);
+    basis.push(v.map((x) => x / len));
+  }
+  const a = project([...line]), b = project([...row]);
+  const ab = a.reduce((s, x, i) => s + x * b[i], 0), aa = a.reduce((s, x) => s + x * x, 0), bb = b.reduce((s, x) => s + x * x, 0);
+  return { fit: (ab * ab) / (aa * bb + 1e-6), light: ab / (bb + 1e-6) };
+}
+
+const FAINT = 1.2;
+const isShip = (label) => /^ship\d$/.test(label || '');
+
+/**
+ * Benoemt een kaart. De drie zeeslagkaarten hebben dezelfde tekening; daar beslist het aantal sabels.
+ * ship: true betekent: wel een zeeslagkaart, maar het aantal is niet zeker.
+ */
+export function nameCard(bytes, prepared) {
+  const r = classify(bytes, prepared, 'card');
+  // Bij weerschijn past de tekening minder goed; een duidelijke rij sabels geeft dan de doorslag.
+  if (!isShip(r.label) && !(isShip(r.near) && r.distance < FAINT)) return r;
+  const other = Math.min(Infinity, ...Object.entries(r.all).filter(([l]) => !isShip(l)).map(([, d]) => d));
+  const n = countSabers(bytes);
+  if (!n.sure) return r.label ? { ...r, label: null, sure: false, ship: true } : r;
+  return { ...r, label: `ship${n.count}`, sure: r.distance < other * 0.75 }; // een duidelijke rij sabels is zelf al bewijs
+}

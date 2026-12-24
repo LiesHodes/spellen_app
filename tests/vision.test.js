@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detect, readDie, prepare, classify, decode, safeGroup, isBack, encode } from '../docs/js/vision.js';
+import { detect, readDie, prepare, classify, decode, safeGroup, isBack, encode, countSabers, nameCard } from '../docs/js/vision.js';
 import { DICE } from '../docs/js/samples.js';
 import { SYMBOL_KEYS } from '../docs/js/rules.js';
 
@@ -56,4 +56,30 @@ test('de beige achterkant en egale vlakken zijn geen kaart, en geen voorbeeld', 
   assert.equal(isBack(art), false);
   assert.equal(prepare([{ kind: 'card', label: 'chest', data: encode(sky) }], 'card').length, 0);
   assert.equal(prepare([{ kind: 'card', label: 'chest', data: encode(art) }], 'card').length, 1);
+});
+
+// Nagetekende zeeslagkaart: lucht, donkere zeilen, lichte horizon, zee en bovenaan n witte sabels.
+function shipCard(n, { flip = false, shift = 0 } = {}) {
+  const b = new Uint8Array(32 * 48 * 3);
+  for (let y = 0; y < 48; y++) for (let x = 0; x < 32; x++) {
+    let c = y < 27 ? [70, 130, 215] : y < 36 ? [205, 215, 225] : [50, 90, 160];
+    if (y > 12 && y < 28 && x > 3 && x < 28) c = [60, 50, 45];
+    if (y > 8 && (x >> 2) % 2 && (y >> 2) % 2) c = c.map((v) => v * 0.6);
+    for (let i = 0; i < n; i++) if (y < 6 && Math.abs(x - shift - 15.5 - (i - (n - 1) / 2) * 6.3) < 2.3) c = [215, 210, 205];
+    b.set(c, ((flip ? 47 - y : y) * 32 + (flip ? 31 - x : x)) * 3);
+  }
+  return b;
+}
+test('zeeslagkaart: het aantal sabels wordt geteld', () => {
+  for (const n of [2, 3, 4]) for (const flip of [false, true]) for (const shift of [-1, 0, 1]) {
+    const r = countSabers(shipCard(n, { flip, shift }));
+    assert.deepEqual([r.count, r.sure], [n, true]);
+  }
+  assert.equal(countSabers(shipCard(0)).sure, false); // sabels niet te zien
+  // één voorbeeld van een zeeslagkaart is genoeg om ze alle drie te benoemen
+  const known = prepare([{ kind: 'card', label: 'ship2', data: encode(shipCard(2)) }], 'card');
+  assert.equal(nameCard(shipCard(4), known).label, 'ship4');
+  // sabels onzichtbaar: wel een zeeslagkaart, maar het aantal wordt gevraagd
+  const hidden = nameCard(shipCard(0), prepare([{ kind: 'card', label: 'ship2', data: encode(shipCard(0)) }], 'card'));
+  assert.deepEqual([hidden.label, hidden.ship], [null, true]);
 });

@@ -8,7 +8,7 @@ import { play, unlock, muted, setMuted } from './sound.js';
 import { showFinale } from './finale.js';
 import { openCamera, capture, watch, thumb, cardReader } from './scan.js';
 import { SPRITE, ui } from './icons.js';
-import { nameDie, readCard, prepare, classify, encode, safeGroup, isBack } from './vision.js';
+import { nameDie, nameCard, readCard, prepare, classify, encode, safeGroup, isBack } from './vision.js';
 import { DICE } from './samples.js';
 import { lineChart, chartHover } from './chart.js';
 
@@ -672,10 +672,10 @@ async function scanDialog() {
     if (!shot.card) items.push({ kind: 'card', label: null });
     else if (chest) items.push({ kind: 'card', img: thumb(shot.canvas, shot.card), label: 'chest', guess: 'chest', sure: Boolean(shot.chest?.sure) });
     else {
-      const bytes = readCard(shot.img, shot.card), r = classify(bytes, known.card, 'card');
-      // De drie schepen verschillen alleen in het aantal sabels: dat vragen we altijd.
-      const ship = isShip(r.label);
-      items.push({ kind: 'card', bytes, img: thumb(shot.canvas, shot.card), guess: ship ? null : r.label, label: ship ? null : r.label, sure: r.sure && !ship, ship });
+      const bytes = readCard(shot.img, shot.card), r = nameCard(bytes, known.card);
+      // Alleen als de sabels bovenaan niet goed te tellen zijn, vragen we welk schip het is.
+      const ship = Boolean(r.ship);
+      items.push({ kind: 'card', bytes, img: thumb(shot.canvas, shot.card), guess: r.label, label: r.label, sure: r.sure, ship });
     }
     island = null; checked = false; chosen = null;
     next();
