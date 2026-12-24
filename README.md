@@ -20,6 +20,8 @@ Tabellen: `bg_groups`, `bg_players`, `bg_competitions`, `bg_games`, `bg_turns`, 
 
 ## Installeren
 
+De database en scanfunctie staan in het Supabase-project `spellen` en `docs/config.js` verwijst daarnaar. Nog nodig: het secret uit stap 2 en stap 4. De volledige stappen, voor een eigen installatie:
+
 1. **Database.** Voer `supabase/migrations/20261224000000_bommen_granaten.sql` uit in een Supabase-project.
 2. **Scanfunctie.** Deploy `supabase/functions/bg-scan` met *Verify JWT* uit (de functie controleert zelf de groepscode). Zet het secret `ANTHROPIC_API_KEY` in Supabase (Edge Functions → Secrets).
 3. **App.** Vul de project-URL en *publishable key* in `docs/config.js` in.
