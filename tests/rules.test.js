@@ -94,6 +94,18 @@ test('laatste ronde: ieder ander krijgt nog één beurt', () => {
   r = replay(game(), [...t, turn(3, 'pirate', { saber: 8 })]);
   assert.deepEqual(r.winners, ['b']);
 });
+test('wie als eerste het doel haalde en wordt ingehaald, gooit nog één keer', () => {
+  const g = game({ ...OLD, target: 4500, lastThrow: true });
+  const t = [turn(0, ...BIG), turn(1, 'pirate', { saber: 8 })];
+  let r = replay(g, t);
+  assert.equal(r.finished, false); assert.equal(r.nextPlayer, 'a'); assert.equal(r.finalRound.last, true);
+  r = replay(g, [...t, turn(2, ...NIL)]);
+  assert.equal(r.finished, true); assert.deepEqual(r.winners, ['b']);
+  assert.deepEqual(replay(g, [...t, turn(2, 'pirate', { saber: 8 })]).winners, ['a']);
+  // niet ingehaald, of een potje van voor deze regel: meteen klaar
+  assert.equal(replay(g, [turn(0, ...BIG), turn(1, ...NIL)]).finished, true);
+  assert.equal(replay(game({ ...OLD, target: 4500 }), t).finished, true);
+});
 test('zakt iedereen onder het doel, dan gaat het spel door', () => {
   const g = game({ ...OLD, target: 4500 });
   const r = replay(g, [turn(0, ...BIG), turn(1, 'guardian', { skull: 5, coin: 3 }, { island: true })]);

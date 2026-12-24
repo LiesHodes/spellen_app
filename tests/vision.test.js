@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detect, readDie, prepare, classify, decode, safeGroup } from '../docs/js/vision.js';
+import { detect, readDie, prepare, classify, decode, safeGroup, isBack, encode } from '../docs/js/vision.js';
 import { DICE } from '../docs/js/samples.js';
 import { SYMBOL_KEYS } from '../docs/js/rules.js';
 
@@ -43,4 +43,14 @@ test('schateiland: veilige stenen als groepje apart van de doodskoppen', () => {
   assert.equal(safeGroup(at([...rest, [6, 0], [7.3, 0], [6, 1.3], [7.3, 1.3]]), [1, 1, 0, 0, 1, 0, 0, 0].map(Boolean)), null);
   // alleen de doodskoppen apart: wel een voorstel, niet zeker
   assert.equal(safeGroup(at([[0, 0], [1.3, 0], [0, 1.3], [6, 0], [7.3, 0], [6, 1.3], [7.3, 1.3], [6, 2.6]]), skulls).sure, false);
+});
+
+test('de beige achterkant en egale vlakken zijn geen kaart, en geen voorbeeld', () => {
+  const card = (f) => { const b = new Uint8Array(32 * 48 * 3); for (let i = 0; i < 32 * 48; i++) b.set(f(i % 32, Math.floor(i / 32)), i * 3); return b; };
+  const sky = card(() => [225, 230, 240]), art = card((x, y) => ((x >> 3) + (y >> 3)) % 2 ? [30, 60, 160] : [230, 90, 60]);
+  assert.equal(isBack(sky), true);
+  assert.equal(isBack(card((x, y) => (Math.hypot(x - 16, y - 24) < 8 ? [70, 45, 30] : [222, 203, 168]))), true);
+  assert.equal(isBack(art), false);
+  assert.equal(prepare([{ kind: 'card', label: 'chest', data: encode(sky) }], 'card').length, 0);
+  assert.equal(prepare([{ kind: 'card', label: 'chest', data: encode(art) }], 'card').length, 1);
 });

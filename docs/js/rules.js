@@ -179,7 +179,9 @@ export function scoreTurn(t, rules, playerCount) {
 
 /**
  * Speelt een potje na. turns moet op seq gesorteerd zijn.
- * Zodra iemand het doel haalt krijgt ieder ander nog één beurt. Is daarna
+ * Zodra iemand het doel haalt krijgt ieder ander nog één beurt. Gaat iemand er dan
+ * overheen, dan mag wie als eerste het doel haalde nog één keer gooien (rules.lastThrow;
+ * potjes van voor die regel houden hun uitslag). Is daarna
  * niemand meer boven het doel (door Doodskopeiland), dan gaat het spel door.
  */
 export function replay(game, turns) {
@@ -206,8 +208,10 @@ export function replay(game, turns) {
     if (final) final.left--;
     else if (totals[t.player_id] >= rules.target) final = { by: t.player_id, left: ids.length - 1 };
     if (final && final.left <= 0) {
-      if (Math.max(...Object.values(totals)) >= rules.target) done = true;
-      else final = null;
+      const top = Math.max(...Object.values(totals));
+      if (top < rules.target) final = null;
+      else if (rules.lastThrow && !final.last && top > totals[final.by]) final = { ...final, left: 1, last: true };
+      else done = true;
     }
   }
 

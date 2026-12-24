@@ -120,74 +120,103 @@ const cardCorners = (rect, points) => corners(rect).map((c) => {
 
 // ---------- stenen en kaart vinden ----------
 
-/** Verdeelt een vlek van tegen elkaar liggende stenen in k even grote groepen. */
-function split(list, w, k) {
-  const pts = list.map((i) => [i % w, Math.floor(i / w)]);
-  let best = null;
-  for (let attempt = 0; attempt < 6; attempt++) {
-    // Beginpunten zo ver mogelijk uit elkaar.
-    let c = [pts[Math.floor((attempt / 6) * pts.length)]];
-    while (c.length < k) c.push(pts.reduce((a, p) => {
-      const d = Math.min(...c.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1])));
-      return d > a[0] ? [d, p] : a;
-    }, [-1, null])[1]);
-    let cost = 0;
-    for (let round = 0; round < 12; round++) {
-      const sum = c.map(() => [0, 0, 0]);
-      cost = 0;
-      for (const p of pts) {
-        let m = 0, d = Infinity;
-        c.forEach((q, i) => { const e = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2; if (e < d) { d = e; m = i; } });
-        sum[m][0] += p[0]; sum[m][1] += p[1]; sum[m][2]++; cost += d;
-      }
-      c = sum.map((s, i) => (s[2] ? [s[0] / s[2], s[1] / s[2]] : c[i]));
-    }
-    if (!best || cost < best.cost) best = { cost, c };
-  }
-  return best.c;
+/** Alleen het stuk beeld rond een vlek: rekent veel sneller dan het hele beeld. */
+function cut({ data, width: W, height: H }, list, margin) {
+  let x0 = W, x1 = 0, y0 = H, y1 = 0;
+  for (const i of list) { const x = i % W, y = (i - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  x0 = Math.max(0, x0 - margin); y0 = Math.max(0, y0 - margin); x1 = Math.min(W - 1, x1 + margin); y1 = Math.min(H - 1, y1 + margin);
+  const width = x1 - x0 + 1, height = y1 - y0 + 1, out = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) out.set(data.subarray(((y + y0) * W + x0) * 4, ((y + y0) * W + x0 + width) * 4), y * width * 4);
+  return { img: { data: out, width, height }, list: list.map((i) => { const x = i % W; return ((i - x) / W - y0) * width + x - x0; }), x0, y0 };
 }
 
-/** De bovenste kaart van een stapel: de grootste rechthoekige afbeelding binnen de witte rand. */
-function findCard(data, w, h, list, gain) {
+/** Kaarten in een witte vlek: rechthoekige afbeeldingen binnen de witte rand. Geeft vierhoeken met hun oppervlak. */
+function findCards(whole, blob, gain) {
+  const { img: { data, width: w, height: h }, list, x0, y0 } = cut(whole, blob, 6);
+  const n = whole.width * whole.height;
   // Kleur van de rand: de lichtste pixels van de vlek langs de buitenkant.
   const inBlob = new Uint8Array(w * h);
   for (const i of list) inBlob[i] = 1;
-  const outside = outsideOf(inBlob, w, h);
-  const near = grow(outside, w, h, Math.max(3, Math.round(w / 100)), 1);
+  const near = grow(outsideOf(inBlob, w, h), w, h, Math.max(3, Math.round(whole.width / 100)), 1);
   const rim = list.filter((i) => near[i]);
+  if (!rim.length) return [];
   const px = (i, c) => data[i * 4 + c] * gain[c];
   const rg = median(rim.map((i) => px(i, 0) / (px(i, 1) + 1)));
   const bg = median(rim.map((i) => px(i, 2) / (px(i, 1) + 1)));
   const level = median(rim.map((i) => px(i, 1)));
   // Alleen de rand zelf: een lichte lucht op de kaart heeft een andere tint.
-  let border = new Uint8Array(w * h);
+  const border = new Uint8Array(w * h);
   for (const i of list) {
     const g = px(i, 1) + 1;
     if (g > level * 0.6 && Math.abs(px(i, 0) / g - rg) < 0.12 && Math.abs(px(i, 2) / g - bg) < 0.12) border[i] = 1;
   }
-  let best = null;
+  const found = [];
   for (const close of [0, 1, 2]) {
     const wall = close ? grow(border, w, h, close, 1) : border;
     const out = outsideOf(wall, w, h);
     const hole = wall.map((v, i) => (v || out[i] ? 0 : 1));
-    for (const part of regions(hole, w, h, w * h * 0.004)) {
+    for (const part of regions(hole, w, h, n * 0.004)) {
       const edge = outline(part, w), rect = minRect(edge);
       const ratio = rect.long / rect.short;
       let area = 0;
       edge.forEach((p, i) => { const q = edge[(i + 1) % edge.length]; area += (p[0] * q[1] - q[0] * p[1]) / 2; });
       if (ratio < 1.25 || ratio > 1.85 || Math.abs(area) / rect.area < 0.88) continue;
-      if (!best || rect.area > best.rect.area * 1.1) best = { rect, edge, area: rect.area };
+      found.push({ quad: cardCorners(rect, edge).map(([x, y]) => [x + x0, y + y0]), area: rect.area, short: rect.short });
     }
-    if (best) break;
+    if (found.length) break;
   }
-  return best;
+  return found;
+}
+
+/**
+ * Tegen elkaar liggende stenen in één witte vlek. De symbolen wijzen de stenen aan:
+ * het best leesbare symbool eerst, en daarna alles wat er niet mee overlapt.
+ */
+function apart(whole, blob, size, isDie) {
+  const { img, list, x0, y0 } = cut(whole, blob.list, Math.ceil(size));
+  const { data, width: w, height: h } = img;
+  const light = list.map((i) => data[i * 4 + 1]).sort((a, b) => b - a)[Math.floor(list.length * 0.2)] + 1;
+  const spots = [];
+  for (const limit of INK) {
+    const marks = new Uint8Array(w * h);
+    for (const i of list) if (Math.min(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]) < light * limit) marks[i] = 1;
+    for (const join of [1, 2, 3, 0]) for (const part of regions(join ? grow(marks, w, h, join, 1) : marks, w, h, size * size * 0.015)) {
+      if (part.length > size * size * 0.9) continue;
+      let mx = 0, my = 0;
+      for (const i of part) { mx += i % w; my += Math.floor(i / w); }
+      mx /= part.length; my /= part.length;
+      if (!spots.some((p) => Math.hypot(p.x - mx, p.y - my) < size * 0.1)) spots.push({ x: mx, y: my, d: Infinity });
+    }
+  }
+  const from = { cx: whole.width / 2 - x0, cy: whole.height / 2 - y0, w: whole.width, h: whole.height };
+  for (const p of spots) for (const limit of INK) {
+    if (p.d < 0.1) break;
+    let { x, y } = p, quad, read;
+    for (let again = 0; again < 2; again++) {
+      quad = corners({ cx: x, cy: y, long: size, short: size, angle: blob.rect.angle });
+      read = readDie(img, quad, from, limit);
+      // Zet het vak precies op het symbool.
+      if (!read || Math.hypot(read.at[0] - x, read.at[1] - y) < size * 0.05) break;
+      [x, y] = read.at;
+    }
+    const d = read ? (isDie ? isDie(read.bytes) : 0.1) : Infinity;
+    if (d < p.d) Object.assign(p, { x, y, quad, d, close: limit });
+  }
+  const taken = [];
+  for (const p of spots.filter((q) => q.d < 0.3).sort((a, b) => a.d - b.d)) {
+    if (!taken.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < size * 0.72)) taken.push(p);
+  }
+  return taken.map((p) => ({ d: p.d, close: p.close, quad: p.quad.map(([x, y]) => [x + x0, y + y0]) }));
 }
 
 /**
  * Stenen die op de kaart liggen. Hun wit loopt over in de rand en de lucht van de
  * kaart, dus zoeken we hier de symbolen zelf en vragen isDie of het er echt een is.
  */
-function onCard(img, blob, size, ref, isDie) {
+function onCard(whole, spot, size, ref, isDie) {
+  const { img, list, x0, y0 } = cut(whole, spot.list, Math.ceil(size));
+  const blob = { list };
+  const from = { cx: whole.width / 2 - x0, cy: whole.height / 2 - y0, w: whole.width, h: whole.height };
   const { data, width: w, height: h } = img;
   const inside = new Uint8Array(w * h);
   for (const i of blob.list) inside[i] = 1;
@@ -210,7 +239,7 @@ function onCard(img, blob, size, ref, isDie) {
     if (seen.some(([x, y]) => Math.hypot(x - mx, y - my) < size * 0.06)) continue;
     seen.push([mx, my]);
     const quad = corners({ cx: mx, cy: my, long: size, short: size, angle: rect.angle });
-    const read = readDie(img, quad);
+    const read = readDie(img, quad, from);
     const d = read ? isDie(read.bytes) : Infinity;
     if (d < 0.15) found.push({ d, quad, cx: mx, cy: my });
   }
@@ -222,28 +251,32 @@ function onCard(img, blob, size, ref, isDie) {
     const x = f.cx - rect.cx, y = f.cy - rect.cy;
     f.saved = Math.abs(x * c + y * q) < rect.long / 2 + size * 0.25 && Math.abs(-x * q + y * c) < rect.short / 2 + size * 0.25;
   }
-  return { dice, rect };
+  const back = ([x, y]) => [x + x0, y + y0];
+  return { dice: dice.map((f) => ({ quad: f.quad.map(back), saved: f.saved })), quad: corners(rect).map(back), art: corners({ ...rect, long: rect.long - rect.short * 0.15, short: rect.short * 0.85 }).map(back) };
 }
 
-function find(img, gain, isDie) {
+const DIE_PER_CARD = 0.37; // breedte van een steen ten opzichte van de korte zijde van de kaart
+
+function find(img, gain, isDie, isCard) {
   const { data, width: w, height: h } = img;
   const n = w * h;
   // Wit: weinig kleur en licht genoeg vergeleken met de lichtste plekken in beeld.
-  const least = new Float32Array(n), hist = new Uint32Array(256);
+  const least = new Uint8Array(n), hist = new Uint32Array(256);
   for (let i = 0, p = 0; i < n; i++, p += 4) {
     const r = data[p] * gain[0], g = data[p + 1] * gain[1], b = data[p + 2] * gain[2];
-    const lo = Math.min(r, g, b), hi = Math.max(r, g, b);
-    least[i] = lo < hi * 0.66 ? 0 : lo;
-    if (least[i]) hist[Math.min(255, least[i] | 0)]++;
+    const lo = r < g ? (r < b ? r : b) : g < b ? g : b, hi = r > g ? (r > b ? r : b) : g > b ? g : b;
+    if (lo < hi * 0.66) continue;
+    least[i] = lo > 255 ? 255 : lo;
+    hist[least[i]]++;
   }
   let ref = 255, seen = 0;
   while (ref > 60 && (seen += hist[ref]) < n * 0.01) ref--;
-  const white = least.map((v) => (v > ref * 0.5 ? 1 : 0));
-  const mask = new Uint8Array(white);
+  const mask = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (least[i] > ref * 0.5) mask[i] = 1;
   const clean = grow(grow(mask, w, h, 1, 0), w, h, 1, 1); // glitters en losse puntjes weg
   // Kiertjes dichten, zodat een symbool vlak langs de rand de vlek niet openbreekt.
   const outside = outsideOf(grow(clean, w, h, 2, 1), w, h);
-  const solid = grow(clean.map((_, i) => (outside[i] ? 0 : 1)), w, h, 2, 0);
+  const solid = grow(outside.map((v) => 1 - v), w, h, 2, 0);
 
   const blobs = regions(solid, w, h, n * 0.0006).map((list) => {
     const rect = minRect(outline(list, w));
@@ -251,65 +284,97 @@ function find(img, gain, isDie) {
     return { list, rect, area: list.length, edge, fill: list.length / rect.area };
   });
 
+  // De open kaart: niet de gedekte stapel, en bij twijfel de kaart die we kennen.
   let card = null;
-  for (const b of [...blobs].sort((x, y) => y.area - x.area)) {
-    if (b.area < n * 0.01) break;
-    const found = findCard(data, w, h, b.list, gain);
-    if (found && (!card || found.area > card.area)) card = { ...found, blob: b };
+  const cards = [];
+  for (const b of blobs) if (b.area > n * 0.01) for (const c of findCards(img, b.list, gain)) cards.push({ ...c, blob: b });
+  for (const c of cards.sort((a, b) => b.area - a.area).slice(0, 4)) {
+    const bytes = readCard(img, c.quad);
+    if (isBack(bytes)) continue;
+    const seen1 = cards.length > 1 || isCard?.back ? isCard?.(bytes) : null;
+    if (seen1?.near === 'back' && seen1.distance < 0.9 || seen1?.label === 'back') continue;
+    c.miss = seen1 ? (seen1.label ? seen1.distance : 1) : 1;
+    if (!card || c.miss < card.miss - 0.05) card = c;
   }
 
-  const square = (b) => b.rect.long / b.rect.short < 1.45 && b.fill > 0.72;
-  const single = blobs.filter((b) => b !== card?.blob && !b.edge && square(b) && (!card || b.area < card.area / 4));
-  if (!single.length) return { dice: [], saved: [], card: card && cardCorners(card.rect, card.edge) };
+  const shape1 = (b) => b.rect.long / b.rect.short < 1.45 && b.fill > 0.72;
+  const isPile = (b) => cards.some((c) => c.blob === b);
+  const guess = cards.length ? cards[0].short * DIE_PER_CARD : 0;
+  const single = blobs.filter((b) => !isPile(b) && !b.edge && shape1(b)
+    && (!guess || (b.area > (guess * 0.6) ** 2 && b.area < (guess * 1.6) ** 2)) && readDie(img, corners(b.rect)));
   const like = (a, b) => a.area < b.area * 1.6 && a.area > b.area / 1.6;
   const count = (b) => single.filter((x) => like(x, b)).length;
-  const typical = single.reduce((a, b) => (count(b) > count(a) || (count(b) === count(a) && b.area < a.area) ? b : a));
-  const size = Math.sqrt(median(single.filter((b) => like(b, typical)).map((b) => b.area)));
-
-  const dice = [];
-  let quad = card && cardCorners(card.rect, card.edge);
-  for (const b of blobs) {
-    if (b === card?.blob || b.edge) continue;
-    // Een steen die schuin tegen een rand ligt toont twee vlakken en lijkt langer.
-    const k = b.area < size ** 2 * 1.7 ? 1 : Math.round(b.area / size ** 2);
-    if (k === 1) {
-      if (b.area > size ** 2 * 0.6 && b.fill > 0.72 && b.rect.long / b.rect.short < 1.7) dice.push({ quad: corners(b.rect) });
-    } else if (k <= 8 && b.rect.short > size * 0.75) {
-      for (const [cx, cy] of split(b.list, w, k)) dice.push({ quad: corners({ cx, cy, long: size, short: size, angle: b.rect.angle }) });
-    }
+  const typical = single.length && single.reduce((a, b) => (count(b) > count(a) || (count(b) === count(a) && b.area < a.area) ? b : a));
+  const loose = blobs.filter((b) => !isPile(b) && !b.edge);
+  // Een blokje van vier stenen lijkt ook vierkant. Eén losse vlek vertrouwen we dus alleen naast de kaart.
+  const sizes = [];
+  if (typical) sizes.push(Math.sqrt(median(single.filter((b) => like(b, typical)).map((b) => b.area))));
+  if (guess && !typical) sizes.push(guess);
+  if (!guess && (!typical || count(typical) < 3)) {
+    const total = loose.reduce((t, b) => t + b.area, 0);
+    if (total) sizes.push(Math.sqrt(total / 8));
   }
-  // Een witte vlek zonder symbool is geen steen.
-  const real = dice.filter((d) => readDie(img, d.quad));
-  // Mist er iets, dan liggen er misschien stenen op de kaart (Schateiland).
-  if (isDie && real.length < 8) for (const b of blobs) {
-    if (isDie && !b.edge && b.area > size ** 2 * 11) {
-      const [cx, cy] = [typical.rect.cx, typical.rect.cy];
-      const near = typical.list.filter((i) => Math.hypot((i % w) - cx, Math.floor(i / w) - cy) < size * 0.45).sort((x, y) => data[y * 4 + 1] - data[x * 4 + 1]);
-      const bright = near.slice(0, Math.ceil(near.length * 0.4));
-      const ref = [0, 1, 2].map((c) => bright.reduce((t, i) => t + data[i * 4 + c], 0) / bright.length + 1);
-      const extra = onCard(img, b, size, ref, isDie);
-      if (extra?.dice.length) {
-        real.push(...extra.dice.map((d) => ({ quad: d.quad, saved: d.saved })));
-        if (extra.dice.some((d) => d.saved)) quad = corners(extra.rect);
-      }
+
+  let real = [], size = sizes[0] || 0;
+  for (const s of sizes) {
+    const dice = [];
+    for (const b of loose) {
+      if (b.area < s ** 2 * 0.6 || b.rect.short < s * 0.7 || b.area > s ** 2 * 11) continue;
+      // Een steen die schuin tegen een rand ligt toont twee vlakken en lijkt langer.
+      const one = b.fill > 0.72 && b.rect.long / b.rect.short < 1.7;
+      if (b.area < s ** 2 * 1.45 && one) { const q = corners(b.rect); if (readDie(img, q)) dice.push({ quad: q }); continue; }
+      const parts = apart(img, b, s, isDie);
+      if (parts.length > 1 || (parts.length && !one)) dice.push(...parts);
+      else if (one && b.area < s ** 2 * 1.8 && readDie(img, corners(b.rect))) dice.push({ quad: corners(b.rect) });
+      else dice.push(...parts);
     }
+    if (Math.abs(8 - dice.length) < Math.abs(8 - real.length)) { real = dice; size = s; }
+  }
+
+  // Mist er iets, dan liggen er misschien stenen op de kaart. Dat mag alleen op
+  // Schateiland, dus de tekening moet daar ook op lijken.
+  let quad = card?.quad || null, chest = null;
+  if (isDie && size && real.length < 8) for (const b of blobs) {
+    if (b.edge || b.area < size ** 2 * 11) continue;
+    const pool = (typical || b).list, center = typical?.rect;
+    const near = (center ? pool.filter((i) => Math.hypot((i % w) - center.cx, Math.floor(i / w) - center.cy) < size * 0.45) : pool.slice()).sort((x, y) => data[y * 4 + 1] - data[x * 4 + 1]);
+    const bright = near.slice(0, Math.ceil(near.length * 0.4));
+    const white = [0, 1, 2].map((c) => bright.reduce((t, i) => t + data[i * 4 + c], 0) / bright.length + 1);
+    const extra = onCard(img, b, size, white, isDie);
+    if (!extra?.dice.length || real.length + extra.dice.length > 8) continue;
+    let sure;
+    if (extra.dice.some((d) => d.saved)) {
+      const own = cards.find((c) => c.blob === b);
+      const like1 = isCard?.(readCard(img, own?.quad || extra.art));
+      // Zeker een andere kaart, of de gedekte stapel: dan is het de tekening zelf.
+      if (own && own !== card) continue;
+      if (like1?.label && like1.label !== 'chest') continue;
+      const to = like1?.all?.chest;
+      if (to > like1?.distance * 1.35) continue;
+      sure = to <= like1?.distance && to < 1.2; // zonder voorbeeld van Schateiland: laat de speler kijken
+      quad = own?.quad || extra.quad;
+      chest = { sure };
+    }
+    real.push(...extra.dice);
   }
   real.sort((a, b) => a.quad[0][1] + a.quad[2][1] - b.quad[0][1] - b.quad[2][1]);
-  return { dice: real.map((d) => d.quad), saved: real.map((d) => Boolean(d.saved)), card: quad };
+  return { dice: real.map((d) => d.quad), saved: real.map((d) => Boolean(d.saved)), close: real.map((d) => d.close || 0), card: quad, chest };
 }
 
 // Gewoon licht, warm lamplicht en koel licht.
 export const LIGHTS = [[1, 1, 1], [0.9, 1, 1.3], [1.12, 1, 0.92]];
 
 /**
- * Zoekt de stenen en de bovenste kaart. Geeft vierhoeken in pixels van img, en per
- * steen of hij op de kaart ligt. isDie(bytes) geeft het verschil met het best
- * passende steensymbool; zonder die functie worden stenen op de kaart overgeslagen.
+ * Zoekt de stenen en de open kaart. Geeft vierhoeken in pixels van img, en per steen
+ * of hij op de kaart ligt (saved) of tegen een andere aan (close, door te geven aan readDie); chest.sure zegt of de tekening dan ook Schateiland is.
+ * isDie(bytes) geeft het verschil met het best passende steensymbool, isCard(bytes)
+ * de uitkomst van classify voor een kaart. Zonder isDie worden stenen op de kaart
+ * overgeslagen.
  */
-export function detect(img, { lights = LIGHTS, isDie = null } = {}) {
+export function detect(img, { lights = LIGHTS, isDie = null, isCard = null } = {}) {
   let best = null, points = -1;
   for (const gain of lights) {
-    const r = find(img, gain, isDie);
+    const r = find(img, gain, isDie, isCard);
     const p = 8 - Math.abs(8 - r.dice.length) + (r.card ? 2 : 0);
     if (p > points) { points = p; best = r; }
     if (points === 10) break;
@@ -319,21 +384,25 @@ export function detect(img, { lights = LIGHTS, isDie = null } = {}) {
 
 // ---------- stenen lezen ----------
 
-const N = 120;       // uitsnede van 1,5 × 1,5 steen
-const S = N / 1.5;   // één steen in die uitsnede
 const M = 32;        // kaartje van het symbool
 const DIE_BYTES = M * M + 4;
+// Donkerder dan dit is inkt. De strengere grens is voor stenen in de schaduw van een buursteen.
+const INK = [0.62, 0.48];
 
 /**
  * Leest het symbool op de bovenkant van een steen. Ook zijkanten zijn vaak
  * zichtbaar; de camera hangt boven het midden, dus de bovenkant ligt altijd
  * aan de buitenkant en is het minst vertekend.
+ * close: de steen ligt tegen andere aan; lees dan alleen het symbool in het midden, met deze grens voor inkt.
+ * from: midden en maat van de hele foto, als img maar een uitsnede is.
  * Geeft { bytes, unclear } of null als er geen symbool is.
  */
-export function readDie(img, quad) {
+export function readDie(img, quad, from = { cx: img.width / 2, cy: img.height / 2, w: img.width, h: img.height }, close = 0) {
   const { data, width: W, height: H } = img;
   const cx = (quad[0][0] + quad[2][0]) / 2, cy = (quad[0][1] + quad[2][1]) / 2;
   const side = Math.sqrt(Math.hypot(quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]) * Math.hypot(quad[2][0] - quad[1][0], quad[2][1] - quad[1][1]));
+  // Uitsnede van 1,5 × 1,5 steen; een kleine steen heeft niet meer punten nodig dan er zijn.
+  const N = side < 60 ? 72 : 120, S = N / 1.5;
   const step = (side * 1.5) / N;
   const px = new Float32Array(N * N * 3), lows = [];
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -350,7 +419,7 @@ export function readDie(img, quad) {
   for (let i = 0; i < N * N; i++) {
     const v = Math.min(px[i * 3] / ref[0], px[i * 3 + 1] / ref[1], px[i * 3 + 2] / ref[2]);
     ink[i] = Math.max(0, Math.min(1, (0.85 - v) * 2));
-    wall[i] = v >= 0.62 ? 1 : 0;
+    wall[i] = v >= (close || INK[0]) ? 1 : 0;
   }
   // Symbolen zijn helemaal omringd door wit; schaduw en tafel lopen door naar buiten.
   const outside = outsideOf(wall, N, N);
@@ -367,10 +436,10 @@ export function readDie(img, quad) {
     for (const i of own) rr += ink[i] * ((i % N - mx) ** 2 + (Math.floor(i / N) - my) ** 2);
     const radius = Math.sqrt(rr / s);
     const off = Math.hypot(mx - N / 2, my - N / 2) / S;
-    if (radius < S * 0.09 || radius > S * 0.42 || off > 0.45) continue;
+    if (radius < S * 0.09 || radius > S * 0.42 || off > (close ? 0.15 : 0.45)) continue;
     // Hoe ver ligt het symbool naar buiten, gezien vanaf het midden van de foto?
-    const ox = cx - W / 2, oy = cy - H / 2, far = Math.hypot(ox, oy) || 1;
-    const out = (((mx - N / 2) * ox + (my - N / 2) * oy) / far / S) * Math.min(1, far / (0.2 * Math.max(W, H)));
+    const ox = cx - from.cx, oy = cy - from.cy, far = Math.hypot(ox, oy) || 1;
+    const out = (((mx - N / 2) * ox + (my - N / 2) * oy) / far / S) * Math.min(1, far / (0.2 * Math.max(from.w, from.h)));
     const box = minRect(outline(own, N));
     options.push({ own, mx, my, radius, score: Math.sqrt(box.area) / S * (1 + 0.8 * out - 0.4 * off) });
   }
@@ -395,7 +464,8 @@ export function readDie(img, quad) {
   const dark = top.own.sort((a, b) => ink[b] - ink[a]).slice(0, Math.ceil(top.own.length / 2));
   for (let c = 0; c < 3; c++) bytes[M * M + c] = Math.min(255, dark.reduce((s, i) => s + px[i * 3 + c], 0) / dark.length / ref[c] * 255);
   bytes[M * M + 3] = Math.min(255, (top.radius / S) * 512);
-  return { bytes, unclear: options.length > 1 && options[1].score > top.score * 0.8 };
+  // at: waar het gelezen symbool in het beeld ligt.
+  return { bytes, at: [cx + (top.mx - N / 2) * step, cy + (top.my - N / 2) * step], unclear: options.length > 1 && options[1].score > top.score * 0.8 };
 }
 
 // ---------- kaart lezen ----------
@@ -433,6 +503,26 @@ export function readCard(img, quad) {
   const out = new Uint8Array(px.length);
   for (let i = 0; i < px.length; i++) out[i] = Math.max(0, Math.min(255, (px[i] / white[i % 3]) * 225));
   return out;
+}
+
+/** Spreiding in helderheid: een egaal vlak (lucht, weerschijn, rug van een kaart) is geen herkenbare kaart. */
+function detail(bytes) {
+  let t = 0, q = 0;
+  const n = bytes.length / 3;
+  for (let i = 0; i < n; i++) { const v = (bytes[i * 3] + bytes[i * 3 + 1] + bytes[i * 3 + 2]) / 3; t += v; q += v * v; }
+  return Math.sqrt(Math.max(0, q / n - (t / n) ** 2));
+}
+const PLAIN = 15;
+
+/** De gedekte stapel: vrijwel helemaal beige of egaal. */
+export function isBack(bytes) {
+  if (detail(bytes) < PLAIN) return true;
+  let beige = 0;
+  for (let i = 0; i < bytes.length; i += 3) {
+    const r = bytes[i], g = bytes[i + 1], b = bytes[i + 2];
+    if (Math.max(r, g, b) > 120 && Math.min(r, g, b) > Math.max(r, g, b) * 0.5 && r >= b) beige++;
+  }
+  return beige / (bytes.length / 3) > 0.72;
 }
 
 // Ruimte tussen twee groepjes stenen: in steenbreedtes, en ten opzichte van de grootste ruimte binnen een groepje.
@@ -538,13 +628,16 @@ function rotate(f, w, h, quarter) {
 
 /** Verschil tussen twee vlakken: gemiddeld, plus extra gewicht voor de slechtst passende stukken. */
 function difference(a, b, w, h, dx, dy, stop) {
+  const limit = stop * w * h * 0.8;
+  let run = 0;
   const B = 8, cols = w / B, sums = new Float32Array(cols * (h / B)), counts = new Float32Array(sums.length);
-  for (let y = Math.max(0, -dy); y < Math.min(h, h - dy); y++) for (let x = Math.max(0, -dx); x < Math.min(w, w - dx); x++) {
+  for (let y = Math.max(0, -dy); y < Math.min(h, h - dy); y++) { if (run > limit) return Infinity; for (let x = Math.max(0, -dx); x < Math.min(w, w - dx); x++) {
     const i = (y * w + x) * 3, j = ((y + dy) * w + x + dx) * 3;
     const l = a[i] - b[j], p = a[i + 1] - b[j + 1], q = a[i + 2] - b[j + 2];
     const k = Math.floor(y / B) * cols + Math.floor(x / B);
-    sums[k] += Math.min(6, 0.5 * l * l + p * p + q * q); counts[k]++;
-  }
+    const v = Math.min(6, 0.5 * l * l + p * p + q * q);
+    sums[k] += v; run += v; counts[k]++;
+  } }
   let total = 0, worst = 0;
   for (let k = 0; k < sums.length; k++) { const v = sums[k] / counts[k]; total += v / sums.length; if (v > worst) worst = v; }
   return total > stop ? Infinity : total * 0.7 + worst * 0.3;
@@ -599,6 +692,7 @@ const TURNS = Array.from({ length: 48 }, (_, i) => (i * Math.PI) / 24);
 export const prepare = (samples, kind) => samples.filter((s) => s.kind === kind)
   .map((s) => ({ label: s.label, bytes: decode(s.data) }))
   .filter((s) => s.bytes.length === (kind === 'die' ? DIE_BYTES : CARD.w * CARD.h * 3))
+  .filter((s) => kind === 'die' || detail(s.bytes) >= PLAIN) // een mislukt voorbeeld lijkt op alles
   .map(({ label, bytes }) => (kind === 'die' ? { label, f: shape(bytes), tint: tint(bytes) } : { label, f: features(bytes, CARD.w) }));
 
 /**
@@ -618,16 +712,32 @@ export function classify(bytes, prepared, kind) {
   } else {
     const { w, h } = CARD, base = features(bytes, w);
     const turns = [0, 2].flatMap((q) => [0, -4, 4].map((deg) => tilt(rotate(base, w, h, q), w, h, deg)));
+    let top = Infinity; // veel slechter dan de beste hoeft niet precies
     for (const s of prepared) {
-      let d = Infinity;
+      let d = Math.min(3, top * 2);
       for (const t of turns) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++)
         d = Math.min(d, difference(t, s.f, w, h, dx, dy, d * 1.5));
       best[s.label] = Math.min(best[s.label] ?? Infinity, d);
+      top = Math.min(top, d);
     }
   }
   const [first, second] = Object.entries(best).sort((a, b) => a[1] - b[1]);
   const { max, sure } = LIMITS[kind];
-  if (!first || first[1] > max) return { label: null, sure: false, distance: first?.[1] ?? Infinity, near: first?.[0] };
-  return { label: first[0], sure: first[1] < sure && (!second || first[1] < second[1] * 0.75), distance: first[1], second: second?.[1] };
+  if (!first || first[1] > max) return { label: null, sure: false, distance: first?.[1] ?? Infinity, near: first?.[0], all: best };
+  return { label: first[0], sure: first[1] < sure && (!second || first[1] < second[1] * 0.75), distance: first[1], second: second?.[1], all: best };
 }
 export const LIMITS = { die: { max: 0.22, sure: 0.15 }, card: { max: 0.6, sure: 0.4 } };
+
+/** Leest een steen en benoemt hem. Is dat niet meteen zeker, dan ook met de andere grenzen voor inkt. */
+export function nameDie(img, quad, close, prepared) {
+  let best = null;
+  for (const limit of new Set([close || 0, 0, ...INK])) {
+    const read = readDie(img, quad, undefined, limit);
+    if (!read) continue;
+    const r = classify(read.bytes, prepared, 'die');
+    const sure = r.sure && !read.unclear;
+    if (!best || (sure && !best.sure) || (sure === best.sure && r.distance < best.distance)) best = { ...r, bytes: read.bytes, sure };
+    if (sure) break;
+  }
+  return best;
+}

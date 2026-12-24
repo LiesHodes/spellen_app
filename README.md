@@ -22,13 +22,15 @@ Tabellen: `bg_groups`, `bg_players`, `bg_competitions`, `bg_games`, `bg_turns`, 
 
 Zonder AI en zonder internet: de app vergelijkt beelden op je eigen toestel.
 
-1. De camera zoekt witte vlekken (stenen) en een afbeelding binnen een witte rand (de bovenste kaart, ook op een stapel). Liggen er 8 stenen en een kaart stil in beeld, dan maakt de app zelf de foto.
+1. De camera zoekt witte vlekken (stenen) en een afbeelding binnen een witte rand (de bovenste kaart, ook op een stapel). Zodra het beeld stil is maakt de app intern een foto en zoekt daarin. Staan er 8 stenen en een kaart op, dan leest hij die meteen; anders probeert hij het opnieuw.
 2. Van elke steen leest de app het symbool op de bovenkant: de vorm van de lijnen en de kleur van de inkt, in elke draairichting. De zes symbolen zitten al in de app (`docs/js/samples.js`).
 3. Een kaart die de app nog niet kent, wijs je één keer aan. Dat voorbeeld geldt voor de hele groep. Hetzelfde geldt voor stenen met andere symbolen.
 
 Tips: houd de telefoon recht boven de tafel en gebruik geen witte ondergrond. Een steen die schuin tegen een rand ligt kan de app als twijfel aangeven. Bij een Piratenschip vraagt de app altijd om het aantal sabels.
 
-**Schateiland:** leg de stenen die je veilig stelt op de kaart en laat ze daar liggen bij het scannen. Alleen op Schateiland mogen stenen liggen, dus de app weet dan welke kaart het is en welke stenen meetellen als je af bent. Je kunt de veilige stenen ook als groepje bij elkaar leggen, apart van een groepje met de doodskoppen en de stenen die niet meetellen. Houd dan minstens een paar steenbreedtes ruimte tussen de twee groepjes. Liggen ze niet duidelijk uit elkaar, dan vraagt de app welke stenen veilig waren.
+Stenen mogen tegen elkaar aan liggen, maar niet over elkaar. Mist er één of twee, dan wijs je alleen die aan. Een gedekte stapel naast de open kaart wordt overgeslagen; gaat dat toch mis, kies dan één keer “Gedekte stapel”.
+
+**Schateiland:** leg de stenen die je veilig stelt op de kaart en laat ze daar liggen bij het scannen. De app controleert of de tekening op Schateiland lijkt en weet dan welke stenen meetellen als je af bent. Je kunt de veilige stenen ook als groepje bij elkaar leggen, apart van een groepje met de doodskoppen en de stenen die niet meetellen. Houd dan minstens een paar steenbreedtes ruimte tussen de twee groepjes. Liggen ze niet duidelijk uit elkaar, dan vraagt de app welke stenen veilig waren.
 
 **Opslaan:** is alles duidelijk herkend, dan slaat de app de beurt meteen op en gaat de volgende speler verder. In de melding staat hoeveel punten het waren, met een knop “Aanpassen”. De app vraagt alleen iets als hij twijfelt, een kaart voor het eerst ziet, het aantal sabels van een schip moet weten, of als het Doodskopeiland kan zijn.
 
@@ -50,6 +52,8 @@ Zonder stap 1 en 2 werkt de app ook, maar dan alleen op één toestel.
 | Kaarten | 11 soorten | + Schipbreuk, Vrede, Zombie-aanval |
 
 Alles is per groep aan te passen bij Instellingen. **Controleer de speciale kaarten met je eigen regelboekje**: het officiële regelboek was bij het bouwen niet te raadplegen, de waarden komen uit andere bronnen. Vooral de minpunten bij Vrede (1000 per sabel) en Schipbreuk met drie doodskoppen zijn onzeker.
+
+Haalt iemand het doel, dan krijgt ieder ander nog één beurt. Gaat iemand daarbij over de eerste heen, dan mag die nog één keer gooien. Dat geldt voor potjes die na deze wijziging zijn gestart.
 
 ## Competitie
 

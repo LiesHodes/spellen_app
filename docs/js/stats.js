@@ -4,17 +4,18 @@ import { replay, SYMBOL_KEYS, SHIPS } from './rules.js';
 /** Zoveel denkbeeldige gemiddelde potjes telt iedereen mee (zie competition). */
 export const PRIOR_GAMES = 3;
 
-export function finishedGames(state, { competition = null, variant = null } = {}) {
+export function finishedGames(state, { competition = null, variant = null, last = false } = {}) {
   const byGame = new Map();
   for (const t of state.turns) {
     if (!byGame.has(t.game_id)) byGame.set(t.game_id, []);
     byGame.get(t.game_id).push(t);
   }
-  return state.games
+  const all = state.games
     .filter((g) => (!competition || g.competition_id === competition) && (!variant || g.variant === variant))
     .map((g) => ({ game: g, ...replay(g, (byGame.get(g.id) || []).sort((a, b) => a.seq - b.seq)) }))
     .filter((r) => r.finished && r.steps.length)
     .sort((a, b) => a.game.started_at.localeCompare(b.game.started_at));
+  return last ? all.slice(-1) : all;
 }
 
 /** Klassering 0-100: het percentage tegenstanders dat je voorbleef. */
