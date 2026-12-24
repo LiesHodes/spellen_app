@@ -6,38 +6,42 @@ const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const mix = (a, b, t) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(' ')})`;
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
+/** Eén bloem van de amaryllis: zes puntige bloembladen om een lichtgroen hart, met lange meeldraden. */
+function bloom(x, y, size, turn, dry) {
+  const red = mix([206, 32, 44], [112, 66, 48], dry), edge = mix([138, 14, 30], [78, 46, 36], dry), vein = mix([240, 118, 112], [134, 92, 68], dry);
+  const petal = (a, long, fill) => `<g transform="rotate(${a})"><path d="M0 4C${-19 + dry * 11} -10 ${-17 + dry * 10} ${-long * 0.72} 0 ${-long}C${17 - dry * 10} ${-long * 0.72} ${19 - dry * 11} -10 0 4z" fill="${fill}" stroke="${edge}" stroke-width="1.5" stroke-linejoin="round"/><path d="M0 -8V${-long * 0.8}" stroke="${vein}" stroke-width="1.6" fill="none"/></g>`;
+  const back = [60, 180, 300].map((a) => petal(a, 45, edge)).join(''), front = [0, 120, 240].map((a) => petal(a, 48, red)).join('');
+  const threads = [-22, -11, 0, 11, 22].map((u) => `<path d="M0 2Q${u * 0.4} 12 ${u} ${22 + dry * 6}" stroke="${mix([250, 214, 196], [120, 90, 66], dry)}" stroke-width="1.6" fill="none"/><ellipse cx="${u}" cy="${23 + dry * 6}" rx="3" ry="2" fill="${mix([246, 206, 74], [104, 80, 50], dry)}"/>`).join('');
+  return `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${turn.toFixed(1)}) scale(${(size * (1 - dry * 0.45)).toFixed(3)} ${(size * (1 - dry * 0.15)).toFixed(3)})">${back}${front}<circle r="7" fill="${mix([196, 214, 120], [110, 92, 58], dry)}"/>${threads}</g>`;
+}
+
 /**
- * De "piemelplant" (Amorphophallus): een spitse kolf in een gerimpeld schutblad.
+ * De piemelplant is een amaryllis: een dikke knop op een kale steel uit een bol, die opengaat in grote rode bloemen.
  * up = hoe ver gegroeid (0–1), dry = hoe ver verwelkt (0–1).
  */
 export function plant(up, dry) {
-  const stalk = ease(up * 2.2), open = ease(up * 2 - 0.7), cone = ease(up * 1.7 - 0.7);
-  const baseY = 292 - 62 * stalk * (1 - dry * 0.15), green = mix([74, 134, 62], [122, 98, 58], dry);
-  // De kolf is een lijn die bij het verwelken steeds verder ombuigt.
-  const left = [], right = [], ridges = [], n = 22, long = 172 * cone;
-  let x = 150, y = baseY, a = -Math.PI / 2;
-  for (let i = 0; i <= n; i++) {
-    const t = i / n, w = 19 * Math.min(1, cone * 1.5) * (1 - t) ** 0.75 * (1 - dry * 0.35);
-    const nx = -Math.sin(a), ny = Math.cos(a);
-    left.push([x + nx * w, y + ny * w]); right.push([x - nx * w, y - ny * w]);
-    if (i % 3 === 1 && w > 3) ridges.push(`M${x + nx * w * 0.8} ${y + ny * w * 0.8}L${x - nx * w * 0.8} ${y - ny * w * 0.8 - 3}`);
+  const stalk = ease(up * 1.45), knop = ease(up * 2.4), open = ease(up * 3.2 - 2.2);
+  const green = mix([88, 146, 62], [128, 104, 62], dry), dark = mix([54, 104, 44], [94, 74, 46], dry);
+  // De steel buigt bij het verwelken steeds verder om.
+  const n = 16, long = 14 + 158 * stalk;
+  let x = 150, y = 272, a = -Math.PI / 2;
+  const line = [[x, y]];
+  for (let i = 0; i < n; i++) {
     x += Math.cos(a) * (long / n); y += Math.sin(a) * (long / n);
-    a += dry * 0.155 * (0.35 + t);
+    line.push([x, y]);
+    a += dry * 0.2 * (0.15 + i / n);
   }
-  const path = (p) => p.map(([u, v], i) => `${i ? 'L' : 'M'}${u.toFixed(1)} ${v.toFixed(1)}`).join('');
-  // Schutblad: gerimpelde kraag, die bij het verwelken naar beneden zakt.
-  const r = 12 + 62 * open, rim = [];
-  for (let i = 0; i <= 14; i++) {
-    const t = i / 14, k = i % 2 ? 1 : 0.86, droop = dry * 46 * Math.abs(t - 0.5) * 2;
-    rim.push([150 + (t - 0.5) * 2 * r * (1 + dry * 0.1), baseY - 62 * open * k * (1 - dry * 0.75) - Math.sin(t * Math.PI) * 6 + droop]);
-  }
-  const collar = `M150 ${baseY + 26}Q${150 - r} ${baseY + 14} ${rim[0].join(' ')}${path(rim).replace(/^M/, 'L')}Q${150 + r} ${baseY + 14} 150 ${baseY + 26}z`;
-  const leaf = (s) => { const l = 74 * stalk, d = dry * 34; return `M150 290Q${150 + s * l * 0.5} ${262 - l * 0.35 + d} ${150 + s * l * 1.25} ${280 - l * 0.45 + d * 1.4}Q${150 + s * l * 0.8} ${290 + d * 0.4} 150 296z`; };
-  return `<path d="${leaf(-1)}${leaf(1)}" fill="${green}"/>
-    <path d="M150 300L150 ${baseY + 16}" stroke="${green}" stroke-width="${6 + 10 * stalk}" stroke-linecap="round"/>
-    <path d="${path([...left, ...right.reverse()])}z" fill="${mix([226, 190, 84], [128, 100, 66], dry)}" stroke="${mix([160, 122, 40], [84, 64, 42], dry)}" stroke-width="2" stroke-linejoin="round"/>
-    <path d="${ridges.join('')}" stroke="${mix([176, 138, 48], [92, 70, 46], dry)}" stroke-width="1.5" fill="none"/>
-    ${open > 0 ? `<path d="${collar}" fill="${mix([122, 34, 72], [96, 70, 54], dry)}" stroke="${mix([74, 124, 58], [84, 64, 42], dry)}" stroke-width="4" stroke-linejoin="round"/>` : ''}
+  const path = line.map(([u, v], i) => `${i ? 'L' : 'M'}${u.toFixed(1)} ${v.toFixed(1)}`).join('');
+  const lean = (a * 180) / Math.PI + 90;
+  // Lange, smalle bladeren uit de bol.
+  const leaf = (s, l, w) => { const d = dry * 70, tx = 150 + s * l * 0.75, ty = 270 - l + d; return `M${150 - w} 272Q${150 + s * l * 0.1 - w} ${262 - l * 0.8 + d * 0.3} ${tx} ${ty}Q${150 + s * l * 0.25 + w} ${264 - l * 0.55 + d * 0.3} ${150 + w} 272z`; };
+  const leaves = stalk > 0 ? `<path d="${leaf(-1, 112 * stalk, 7)}${leaf(1, 96 * stalk, 7)}" fill="${dark}"/><path d="${leaf(-1.5, 66 * stalk, 6)}${leaf(1.5, 74 * stalk, 6)}" fill="${green}"/>` : '';
+  // De knop: een spits schutblad, dat openbarst en als een vliesje blijft hangen.
+  const k = knop * (1 - open * 0.55), bud = `<path d="M-9 4C-17 -14 -13 -38 0 -54C13 -38 17 -14 9 4z" fill="${mix([150, 172, 92], [136, 108, 70], dry)}" stroke="${dark}" stroke-width="2" stroke-linejoin="round"/><path d="M-4 0C-8 -16 -6 -32 0 -46M4 0C8 -16 6 -32 0 -46" stroke="${mix([190, 74, 70], [104, 78, 54], dry)}" stroke-width="2" fill="none"/>`;
+  const flowers = open > 0 ? bloom(-30 * open, -16, 0.92 * open, -62 - dry * 50, dry) + bloom(30 * open, -16, 0.92 * open, 62 + dry * 50, dry) + bloom(0, -30 * open, 1.05 * open, dry * 25, dry) : '';
+  return `${leaves}<path d="${path}" stroke="${dark}" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="${path}" stroke="${green}" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${lean.toFixed(1)})"><g transform="scale(${k.toFixed(3)})">${bud}</g>${flowers}</g>
+    <path d="M150 258C172 262 186 276 184 296H116C114 276 128 262 150 258z" fill="#b98a52" stroke="#7d5730" stroke-width="2"/><path d="M150 260C140 270 136 282 136 294M150 260C160 270 164 282 164 294" stroke="#7d5730" stroke-width="1.5" fill="none"/>
     <path d="M98 292h104l-11 42h-82z" fill="#b5562f"/><path d="M92 284h116v14H92z" fill="#cd6a3e"/>`;
 }
 
@@ -59,12 +63,12 @@ export function showFinale(d, { winner, loser, tie, magic }) {
   const second = () => {
     end();
     d.innerHTML = `<div class="stage"><p>Laatste plaats, ${loser.points} punten</p><h2>${loser.names}</h2>
-      <svg class="plant" viewBox="0 0 300 340" role="img" aria-label="Een piemelplant groeit en verwelkt daarna"></svg><p class="say" aria-live="polite"></p>
+      <svg class="plant" viewBox="0 0 300 340" role="img" aria-label="Een amaryllis groeit, bloeit rood en verwelkt daarna"></svg><p class="say" aria-live="polite"></p>
       <div class="foot"><button class="btn wide" data-f="loser">Nog een keer</button><button class="btn wide gold" data-f="close">Sluiten</button></div></div>`;
     const svg = d.querySelector('.plant'), say = d.querySelector('.say');
     const GROW = 3600, BLOOM = 1300, WILT = 3000;
     const text = (t) => { if (say.textContent !== t) say.textContent = t; };
-    if (calm()) { svg.innerHTML = plant(1, 1); text('Jouw piemelplant bloeide even, en is nu verwelkt.'); play('wilt'); return; }
+    if (calm()) { svg.innerHTML = plant(1, 1); text('Jouw piemelplant, een amaryllis, bloeide even en is nu verwelkt.'); play('wilt'); return; }
     play('grow');
     const from = performance.now();
     let sad = false;
@@ -72,7 +76,7 @@ export function showFinale(d, { winner, loser, tie, magic }) {
       const t = Math.max(0, now - from), dry = (t - GROW - BLOOM) / WILT;
       const sway = dry < 0 ? Math.sin(t / 260) * 1.5 : 0;
       svg.innerHTML = `<g transform="rotate(${sway.toFixed(2)} 150 290)">${plant(Math.min(1, t / GROW), ease(dry))}</g>`;
-      text(t < GROW ? 'Er groeit iets moois voor jou…' : dry < 0 ? 'Een piemelplant!' : dry < 1 ? 'O nee…' : 'Verwelkt. Volgende keer beter!');
+      text(t < GROW ? 'Er groeit iets moois voor jou…' : dry < 0 ? 'Een piemelplant! Oftewel: een amaryllis.' : dry < 1 ? 'O nee…' : 'Verwelkt. Volgende keer beter!');
       if (dry >= 0 && !sad) { sad = true; play('wilt'); }
       if (dry < 1) frame = requestAnimationFrame(step);
     };

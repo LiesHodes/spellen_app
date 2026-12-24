@@ -69,7 +69,7 @@ Met vier of meer doodskoppen bij de eerste worp vaar je naar Doodskopeiland, ook
 
 ## Laatste ronde en uitslag
 
-Bij de laatste ronde klinkt een spannend geluid, en de winnaar komt groot in beeld met muziek. Daarna is er een piemelplant voor de verliezer. Geluid zet je per toestel uit bij Instellingen.
+Bij de laatste ronde klinkt een spannend geluid, en de winnaar komt groot in beeld met muziek. Daarna is er een piemelplant (een amaryllis) voor de verliezer. Geluid zet je per toestel uit bij Instellingen.
 
 ## Competitie
 
