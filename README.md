@@ -14,7 +14,7 @@ Scorebord voor het dobbelspel **1000 Bommen & Granaten**: scan de stenen en de k
 - **Samen invoeren.** Elke telefoon haalt elke 4 seconden wijzigingen op. Dezelfde beurt kan niet twee keer worden opgeslagen.
 - **Ruwe beurten.** We bewaren kaart en stenen per beurt, niet alleen de punten. Alle statistieken worden daaruit berekend, dus nieuwe statistieken werken ook voor oude potjes.
 - **Regels per potje.** Een potje bewaart de regels waarmee het begon. Instellingen aanpassen verandert oude potjes niet.
-- **Foto's** blijven op je telefoon. Alleen kleine voorbeeldplaatjes (24×24 of 32×48 punten) van stenen en kaarten worden met de groep gedeeld.
+- **Foto's** blijven op je telefoon. Alleen kleine voorbeeldplaatjes (32×32 of 32×48 punten) van stenen en kaarten worden met de groep gedeeld.
 
 Tabellen: `bg_groups`, `bg_players`, `bg_competitions`, `bg_games`, `bg_turns`, `bg_samples`. Ze zijn dicht voor bezoekers; alles loopt via databasefuncties die de groepscode controleren.
 
@@ -22,11 +22,11 @@ Tabellen: `bg_groups`, `bg_players`, `bg_competitions`, `bg_games`, `bg_turns`, 
 
 Zonder AI en zonder internet: de app vergelijkt beelden op je eigen toestel.
 
-1. De camera zoekt vlakken die afsteken tegen de tafel: vierkanten zijn stenen, de grote rechthoek is de kaart. Liggen er 8 stenen en een kaart stil in beeld, dan maakt de app zelf de foto.
-2. Elk vlak wordt rechtgezet, het licht wordt gelijkgetrokken en het wordt vergeleken met voorbeelden.
-3. Kent de app iets nog niet, dan wijs je het één keer aan. Dat voorbeeld geldt voor de hele groep.
+1. De camera zoekt witte vlekken (stenen) en een afbeelding binnen een witte rand (de bovenste kaart, ook op een stapel). Liggen er 8 stenen en een kaart stil in beeld, dan maakt de app zelf de foto.
+2. Van elke steen leest de app het symbool op de bovenkant: de vorm van de lijnen en de kleur van de inkt, in elke draairichting. De zes symbolen zitten al in de app (`docs/js/samples.js`).
+3. Een kaart die de app nog niet kent, wijs je één keer aan. Dat voorbeeld geldt voor de hele groep. Hetzelfde geldt voor stenen met andere symbolen.
 
-Tips: gebruik een effen tafel of kleed met een andere kleur dan de stenen, leg de stenen los van elkaar en houd de telefoon recht erboven. Bij een Piratenschip vraagt de app altijd om het aantal sabels, omdat die kaarten te veel op elkaar lijken. Stenen op Schateiland geef je met de hand aan.
+Tips: houd de telefoon recht boven de tafel en gebruik geen witte ondergrond. Een steen die schuin tegen een rand ligt kan de app als twijfel aangeven. Bij een Piratenschip vraagt de app altijd om het aantal sabels. Stenen op Schateiland geef je met de hand aan.
 
 ## Installeren
 

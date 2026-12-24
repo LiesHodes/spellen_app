@@ -1,8 +1,8 @@
 // Camera: beeld ophalen en live zoeken. De herkenning zelf staat in vision.js.
-import { detect } from './vision.js';
+import { detect, LIGHTS } from './vision.js';
 
 const FULL = 1600;  // breedte waarop symbolen worden gelezen
-const QUICK = 480;  // breedte waarop stenen worden gezocht
+const QUICK = 800;  // breedte waarop stenen worden gezocht
 
 export async function openCamera(video) {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('no-camera');
@@ -40,12 +40,14 @@ export function capture(source, width, height) {
  */
 export function watch(video, overlay, onFrame, onSteady) {
   const small = document.createElement('canvas');
-  let timer, last = null, steady = 0, stopped = false;
+  let timer, last = null, steady = 0, stopped = false, light = 0;
   const tick = () => {
     if (stopped) return;
     if (video.videoWidth && !video.paused) {
       draw(video, video.videoWidth, video.videoHeight, QUICK, small);
-      const found = detect(pixels(small));
+      // Per beeld één lichtsoort proberen, dat houdt het vloeiend.
+      const found = detect(pixels(small), [LIGHTS[light]]);
+      if (found.dice.length !== 8 || !found.card) light = (light + 1) % LIGHTS.length;
       overlay.width = small.width; overlay.height = small.height;
       const g = overlay.getContext('2d');
       g.lineWidth = 3;
@@ -56,10 +58,10 @@ export function watch(video, overlay, onFrame, onSteady) {
       onFrame(found);
       const complete = found.dice.length === 8 && found.card;
       const mid = found.dice.map((q) => [(q[0][0] + q[2][0]) / 2, (q[0][1] + q[2][1]) / 2]);
-      const still = complete && last && mid.every((m) => last.some((l) => Math.hypot(l[0] - m[0], l[1] - m[1]) < 6));
+      const still = complete && last && mid.every((m) => last.some((l) => Math.hypot(l[0] - m[0], l[1] - m[1]) < 10));
       steady = still ? steady + 1 : 0;
       last = complete ? mid : null;
-      if (steady >= 4) { stopped = true; onSteady(); return; }
+      if (steady >= 2) { stopped = true; onSteady(); return; }
     }
     timer = setTimeout(tick, 140);
   };

@@ -5,7 +5,8 @@ import {
 import { finishedGames, playerStats, averageCurve, competition, records, PRIOR_GAMES } from './stats.js';
 import * as db from './store.js';
 import { openCamera, capture, watch, thumb } from './scan.js';
-import { patch, prepare, classify, encode } from './vision.js';
+import { readDie, readCard, prepare, classify, encode } from './vision.js';
+import { DICE } from './samples.js';
 import { lineChart, chartHover } from './chart.js';
 
 const $ = (id) => document.getElementById(id);
@@ -286,7 +287,7 @@ function viewGroup() {
       <p class="muted">Controleer deze waarden met jullie eigen spelregels; edities verschillen.</p>` : ''}</section>
     <section class="panel"><h2>Spelers</h2><ul class="list">${[...S().players].sort((a, b) => a.archived - b.archived).map((p) => `<li>${dot(p)}<span class="grow">${esc(p.name)}${p.archived ? ' <span class="muted">(speelt niet meer mee)</span>' : ''}</span><button class="btn small" data-act="edit-player" data-v="${p.id}">Wijzigen</button></li>`).join('') || '<li class="muted">Nog geen spelers.</li>'}</ul>
     <button class="btn wide" data-act="add-player">Speler toevoegen</button></section>
-    <section class="panel"><h2>Scanner</h2><p class="muted">${S().samples.length ? `De camera kent ${new Set(S().samples.filter((x) => x.kind === 'die').map((x) => x.label)).size} van de 6 symbolen en ${new Set(S().samples.filter((x) => x.kind === 'card').map((x) => x.label)).size} van de ${cardsFor(s.rules.new).length} kaarten.` : 'De camera leert jullie stenen en kaarten kennen tijdens het scannen: wat hij niet herkent, wijs je één keer aan.'}</p>
+    <section class="panel"><h2>Scanner</h2><p class="muted">${S().samples.length ? `De camera kent de zes symbolen en ${new Set(S().samples.filter((x) => x.kind === 'card').map((x) => x.label)).size} van de ${cardsFor(s.rules.new).length} kaarten.` : 'De camera kent de zes symbolen al. De kaarten leert hij tijdens het scannen: elke kaart wijs je één keer aan.'}</p>
       ${S().samples.length ? '<button class="btn wide" data-act="forget-samples">Opnieuw laten leren</button>' : ''}</section>
     <section class="panel"><h2>Groep delen</h2>${store.ref.code ? `<p>Iedereen met deze code kan alles zien en invullen.</p><p class="code">${store.ref.code.match(/.{1,4}/g).join('-')}</p>
       <button class="btn main wide" data-act="share" data-v="${esc(link)}">Uitnodiging delen</button><button class="btn wide" data-act="rotate">Nieuwe code maken</button>`
@@ -548,7 +549,7 @@ async function scanDialog() {
     stopWatch = watch(video, d.querySelector('.view canvas'), (f) => {
       const text = f.dice.length || f.card
         ? `${f.dice.length} van de 8 stenen · ${f.card ? 'kaart gevonden' : 'nog geen kaart'}`
-        : 'Leg de stenen los van elkaar naast de kaart, op een effen tafel.';
+        : 'Houd de telefoon recht boven de stenen en de kaart.';
       if (status.textContent !== text) status.textContent = text;
     }, take);
   };
@@ -569,18 +570,17 @@ async function scanDialog() {
     const shot = capture(source, w, h);
     if (!shot.dice.length && !shot.card) {
       if (stopCamera) startWatch();
-      d.querySelector('[role=status]').textContent = 'Geen stenen gevonden. Gebruik een effen ondergrond met een andere kleur dan de stenen.';
+      d.querySelector('[role=status]').textContent = 'Geen stenen gevonden. Zorg voor genoeg licht en een ondergrond die niet wit is.';
       return;
     }
     session++;
     stopCamera?.(); stopCamera = null;
-    const known = { die: prepare(S().samples, 'die'), card: prepare(S().samples.filter((s) => cards.includes(s.label)), 'card') };
-    items = [...shot.dice.slice(0, 12).map((q) => ['die', q]), ...(shot.card ? [['card', shot.card]] : [])].map(([kind, q]) => {
-      const bytes = patch(shot.img, q, kind);
+    const known = { die: prepare([...DICE, ...S().samples], 'die'), card: prepare(S().samples.filter((s) => cards.includes(s.label)), 'card') };
+    items = [...shot.dice.slice(0, 12).map((q) => ['die', q, readDie(shot.img, q)]), ...(shot.card ? [['card', shot.card, { bytes: readCard(shot.img, shot.card) }]] : [])].filter(([, , r]) => r).map(([kind, q, { bytes, unclear }]) => {
       const r = classify(bytes, known[kind], kind);
       // De drie schepen verschillen alleen in het aantal sabels: dat vragen we altijd.
       const ship = kind === 'card' && isShip(r.label);
-      return { kind, bytes, img: thumb(shot.canvas, q), guess: ship ? null : r.label, label: ship ? null : r.label, sure: r.sure && !ship, ship };
+      return { kind, bytes, img: thumb(shot.canvas, q), guess: ship ? null : r.label, label: ship ? null : r.label, sure: r.sure && !ship && !unclear, ship };
     });
     // Zonder gevonden kaart kan hij hier alsnog gekozen worden.
     if (!shot.card) items.push({ kind: 'card', label: null });
@@ -599,7 +599,7 @@ async function scanDialog() {
     const left = items.filter((i) => i.kind === 'die' && !i.label).length;
     const options = !open1 ? [] : open1.kind === 'die' ? SYMBOL_KEYS.map((k) => [k, SYMBOLS[k]]) : (open1.ship ? cards.filter(isShip) : cards).map((k) => [k, CARDS[k]]);
     d.innerHTML = `<div class="body"><h2>Klopt dit?</h2>
-      ${S().samples.length ? '' : '<p class="note">De eerste keer wijs je zelf aan wat je ziet. De app onthoudt het en herkent het daarna.</p>'}
+      ${items.some((i) => i.bytes && !i.guess && !i.ship) ? '<p class="note">Wat de app nog niet kent, wijs je één keer aan. Daarna herkent hij het zelf.</p>' : ''}
       <div class="tiles">${dice.map(tile).join('')}</div>${items.filter((i) => i.kind === 'card').map(tile).join('')}
       ${dice.length !== 8 ? `<p class="muted">${dice.length} stenen gevonden in plaats van 8. ${dice.length < 8 ? 'Vul de rest zo zelf aan, of scan opnieuw.' : 'Tik een vlak aan dat geen steen is en kies “Geen steen”.'}</p>` : ''}
       ${open1 ? `<h3>${open1.kind === 'die' ? 'Welk symbool ligt boven?' : open1.ship ? 'Hoeveel sabels staan er op het schip?' : 'Welke kaart is dit?'}</h3><div class="options">${options.map(([k, v]) => `<button data-x="label" data-v="${k}" aria-pressed="${open1.label === k}"><span aria-hidden="true">${v.icon}</span>${v.name}</button>`).join('')}
