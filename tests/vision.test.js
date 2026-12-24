@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detect, readDie, prepare, classify, decode } from '../docs/js/vision.js';
+import { detect, readDie, prepare, classify, decode, safeGroup } from '../docs/js/vision.js';
 import { DICE } from '../docs/js/samples.js';
 import { SYMBOL_KEYS } from '../docs/js/rules.js';
 
@@ -30,4 +30,17 @@ test('stenen worden gevonden; witte vlekken zonder symbool niet', () => {
   assert.equal(dice.length, 4);
   assert.equal(card, null);
   assert.ok(dice.every((q) => readDie(img, q)));
+});
+
+test('schateiland: veilige stenen als groepje apart van de doodskoppen', () => {
+  const at = (l) => l.map(([x, y]) => [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]]);
+  const skulls = [1, 1, 1, 0, 0, 0, 0, 0].map(Boolean);
+  const rest = [[0, 0], [1.3, 0], [0, 1.3], [1.3, 1.3]];
+  const far = safeGroup(at([...rest, [6, 0], [7.3, 0], [6, 1.3], [7.3, 1.3]]), skulls);
+  assert.deepEqual(far, { safe: [0, 0, 0, 0, 1, 1, 1, 1].map(Boolean), sure: true });
+  // alles door elkaar, of doodskoppen in beide groepjes: geen uitspraak
+  assert.equal(safeGroup(at([...rest, [2.6, 0], [3.9, 0], [2.6, 1.3], [3.9, 1.3]]), skulls), null);
+  assert.equal(safeGroup(at([...rest, [6, 0], [7.3, 0], [6, 1.3], [7.3, 1.3]]), [1, 1, 0, 0, 1, 0, 0, 0].map(Boolean)), null);
+  // alleen de doodskoppen apart: wel een voorstel, niet zeker
+  assert.equal(safeGroup(at([[0, 0], [1.3, 0], [0, 1.3], [6, 0], [7.3, 0], [6, 1.3], [7.3, 1.3], [6, 2.6]]), skulls).sure, false);
 });

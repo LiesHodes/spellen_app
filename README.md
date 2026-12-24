@@ -28,7 +28,7 @@ Zonder AI en zonder internet: de app vergelijkt beelden op je eigen toestel.
 
 Tips: houd de telefoon recht boven de tafel en gebruik geen witte ondergrond. Een steen die schuin tegen een rand ligt kan de app als twijfel aangeven. Bij een Piratenschip vraagt de app altijd om het aantal sabels.
 
-**Schateiland:** leg de stenen die je veilig stelt op de kaart en laat ze daar liggen bij het scannen. Alleen op Schateiland mogen stenen liggen, dus de app weet dan welke kaart het is en welke stenen meetellen als je af bent. Ben je af en ligt er niets op de kaart, dan vraagt de app welke stenen veilig waren.
+**Schateiland:** leg de stenen die je veilig stelt op de kaart en laat ze daar liggen bij het scannen. Alleen op Schateiland mogen stenen liggen, dus de app weet dan welke kaart het is en welke stenen meetellen als je af bent. Je kunt de veilige stenen ook als groepje bij elkaar leggen, apart van een groepje met de doodskoppen en de stenen die niet meetellen. Houd dan minstens een paar steenbreedtes ruimte tussen de twee groepjes. Liggen ze niet duidelijk uit elkaar, dan vraagt de app welke stenen veilig waren.
 
 **Opslaan:** is alles duidelijk herkend, dan slaat de app de beurt meteen op en gaat de volgende speler verder. In de melding staat hoeveel punten het waren, met een knop “Aanpassen”. De app vraagt alleen iets als hij twijfelt, een kaart voor het eerst ziet, het aantal sabels van een schip moet weten, of als het Doodskopeiland kan zijn.
 

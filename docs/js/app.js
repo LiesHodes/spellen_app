@@ -6,7 +6,7 @@ import { finishedGames, playerStats, averageCurve, competition, records, PRIOR_G
 import * as db from './store.js';
 import { openCamera, capture, watch, thumb } from './scan.js';
 import { SPRITE, ui } from './icons.js';
-import { readDie, readCard, prepare, classify, encode } from './vision.js';
+import { readDie, readCard, prepare, classify, encode, safeGroup } from './vision.js';
 import { DICE } from './samples.js';
 import { lineChart, chartHover } from './chart.js';
 
@@ -347,7 +347,7 @@ async function saveDraft() {
   scrollTo(0, 0);
   const res = scoreTurn(t, g.rules, g.player_ids.length);
   const text = res.others ? `anderen ${res.others > 0 ? '+' : ''}${fmt(res.others)}` : `${res.own > 0 ? '+' : ''}${fmt(res.own)}`;
-  toast(`${player(t.player_id).name}: ${text} (${CARDS[t.card].name})`, `<button data-act="fix-turn" data-v="${t.id}">Aanpassen</button>`);
+  toast(`${player(t.player_id).name}: ${text} (${CARDS[t.card].name}${t.saved ? `, ${countDice(t.saved)} veilig` : ''})`, `<button data-act="fix-turn" data-v="${t.id}">Aanpassen</button>`);
   return true;
 }
 
@@ -548,6 +548,7 @@ async function scanDialog() {
   const cards = cardsFor(game().rules);
   let open = true, session = 0, stopCamera = null, stopWatch = null, items = [], picking = null;
   let island = null, checked = false; // checked: de speler is zelf aan het verbeteren
+  let chosen = null; // veilige stenen die de speler zelf heeft aangetikt
   d.className = 'camera';
   d.addEventListener('close', () => { open = false; stopWatch?.(); stopCamera?.(); d.className = ''; d.innerHTML = ''; d.onclick = null; }, { once: true });
 
@@ -598,7 +599,7 @@ async function scanDialog() {
     const known = { die: prepare([...DICE, ...S().samples], 'die'), card: prepare(S().samples.filter((s) => cards.includes(s.label)), 'card') };
     items = shot.dice.slice(0, 12).map((q, i) => ['die', q, readDie(shot.img, q), shot.saved[i]]).filter(([, , r]) => r).map(([kind, q, { bytes, unclear }, saved]) => {
       const r = classify(bytes, known.die, 'die');
-      return { kind, bytes, img: thumb(shot.canvas, q), guess: r.label, label: r.label, sure: r.sure && !unclear, saved };
+      return { kind, quad: q, bytes, img: thumb(shot.canvas, q), guess: r.label, label: r.label, sure: r.sure && !unclear, saved };
     });
     // Alleen op Schateiland mogen stenen liggen, dus dan is de kaart meteen bekend.
     const chest = shot.saved.includes(true);
@@ -610,29 +611,40 @@ async function scanDialog() {
       const ship = isShip(r.label);
       items.push({ kind: 'card', bytes, img: thumb(shot.canvas, shot.card), guess: ship ? null : r.label, label: ship ? null : r.label, sure: r.sure && !ship, ship });
     }
-    island = null; checked = false;
+    island = null; checked = false; chosen = null;
     next();
+  };
+
+  /** Welke stenen veilig zijn: zelf aangetikt, op de kaart, of als groepje apart van de doodskoppen. */
+  const safeDice = () => {
+    if (chosen) return { list: chosen, sure: true };
+    const dice = items.filter((i) => i.kind === 'die'), onCard = dice.filter((i) => i.saved);
+    if (onCard.length) return { list: onCard, sure: true };
+    const g = dice.length === 8 ? safeGroup(dice.map((i) => i.quad), dice.map((i) => i.label === 'skull')) : null;
+    // Bij 4 doodskoppen kan het ook de eerste worp zijn, met de doodskoppen apart gelegd.
+    if (!g || (dice.filter((i) => i.label === 'skull').length >= 4 && island !== false)) return { list: [], sure: true };
+    return { list: dice.filter((_, i) => g.safe[i]), sure: g.sure };
   };
 
   /** De beurt zoals hij nu in beeld staat. */
   const turn = () => {
-    const dice = emptyDice(), saved = emptyDice();
+    const dice = emptyDice(), saved = emptyDice(), safe = safeDice().list;
     const card = items.find((i) => i.kind === 'card')?.label || null;
     for (const it of items) if (it.kind === 'die' && it.label) {
       dice[it.label]++;
-      if (it.saved && it.label !== 'skull') saved[it.label]++;
+      if (safe.includes(it) && it.label !== 'skull') saved[it.label]++;
     }
     return { card, dice, saved: card === 'chest' ? saved : emptyDice(), island };
   };
 
   const review = () => {
     d.className = 'review';
-    const t = turn(), dice = items.filter((i) => i.kind === 'die');
+    const t = turn(), dice = items.filter((i) => i.kind === 'die'), safeList = safeDice().list;
     const open1 = items[picking], left = items.filter((i) => !i.label).length;
     const island1 = !left && askIsland(t), keep = !left && savedMatters(t);
     const tile = (it) => {
       const i = items.indexOf(it), info = it.kind === 'die' ? SYMBOLS[it.label] : CARDS[it.label];
-      const safe = keep && it.kind === 'die' && it.saved && it.label !== 'skull';
+      const safe = keep && it.kind === 'die' && safeList.includes(it) && it.label !== 'skull';
       return `<button class="tile ${it.label ? (it.sure || it.touched ? '' : 'doubt') : 'empty'} ${safe ? 'safe' : ''}" data-x="tile" data-i="${i}" aria-pressed="${i === picking}">${it.img ? `<img src="${it.img}" alt="">` : ''}<span>${it.label ? `${info.icon}<small>${info.name}</small>` : '?'}</span></button>`;
     };
     const options = !open1 ? [] : open1.kind === 'die' ? SYMBOL_KEYS.map((k) => [k, SYMBOLS[k]]) : (open1.ship ? cards.filter(isShip) : cards).map((k) => [k, CARDS[k]]);
@@ -647,7 +659,7 @@ async function scanDialog() {
         ${open1.kind === 'die' ? `<button data-x="drop">${ui('close')}Geen steen</button>` : open1.ship ? `<button data-x="noship">${ui('back')}Andere kaart</button>` : ''}</div>`
         : island1 && dice.length === 8 ? `<h3>Lagen er bij de eerste worp al 4 of meer doodskoppen?</h3><div class="row"><button class="btn big grow" data-x="island" data-v="1" aria-pressed="${island === true}">Ja, eiland</button><button class="btn big grow" data-x="island" data-v="" aria-pressed="${island === false}">Nee, af</button></div>` : ''}
       ${keep && !open1 && (!island1 || island === false) ? `<h3>Welke stenen lagen veilig op Schateiland?</h3><p class="muted">Je bent af, dus alleen die tellen. Tik ze aan.</p>
-        <div class="options">${dice.filter((i) => i.label !== 'skull').map((it) => `<button data-x="safe" data-i="${items.indexOf(it)}" aria-pressed="${Boolean(it.saved)}">${SYMBOLS[it.label].icon}${it.saved ? 'veilig' : 'niet'}</button>`).join('')}</div>` : ''}
+        <div class="options">${dice.filter((i) => i.label !== 'skull').map((it) => `<button data-x="safe" data-i="${items.indexOf(it)}" aria-pressed="${safeList.includes(it)}">${SYMBOLS[it.label].icon}${safeList.includes(it) ? 'veilig' : 'niet'}</button>`).join('')}</div>` : ''}
       <div class="row"><button class="btn" data-x="again">Opnieuw</button>${res ? `<button class="btn main big grow" data-x="ok">Opslaan: ${total}</button>` : left ? '' : dice.length === 8 ? '' : '<button class="btn main big grow" data-x="fill">Zelf aanvullen</button>'}</div></div>`;
   };
 
@@ -656,8 +668,8 @@ async function scanDialog() {
     picking = items.findIndex((i) => !i.label);
     const t = turn();
     const sure = !checked && picking < 0 && items.every((i) => i.sure || i.touched) && !turnProblem(t);
-    // Af op Schateiland zonder stenen op de kaart: misschien lagen ze ernaast.
-    if (sure && !(savedMatters(t) && !countDice(t.saved))) return accept(false);
+    // Af op Schateiland zonder duidelijke veilige stenen: laat de speler kijken.
+    if (sure && !(savedMatters(t) && (!countDice(t.saved) || !safeDice().sure))) return accept(false);
     review();
   };
 
@@ -691,7 +703,7 @@ async function scanDialog() {
       drop: () => { items.splice(picking, 1); next(); },
       noship: () => { it.ship = false; review(); },
       island: () => { island = Boolean(b.dataset.v); next(); },
-      safe: () => { const s1 = items[Number(b.dataset.i)]; checked = true; s1.saved = !s1.saved; review(); },
+      safe: () => { const die = items[Number(b.dataset.i)], list = safeDice().list; checked = true; chosen = list.includes(die) ? list.filter((x) => x !== die) : [...list, die]; review(); },
       fill: () => accept(true),
       ok: () => accept(true),
     })[b.dataset.x]();

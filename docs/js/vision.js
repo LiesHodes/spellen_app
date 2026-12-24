@@ -435,6 +435,47 @@ export function readCard(img, quad) {
   return out;
 }
 
+// Ruimte tussen twee groepjes stenen: in steenbreedtes, en ten opzichte van de grootste ruimte binnen een groepje.
+export const GAP = { min: 0.9, ratio: 1.6, sure: 2.3 };
+
+/**
+ * Schateiland zonder stenen op de kaart: de veilige stenen liggen als groepje apart van de doodskoppen.
+ * Geeft { safe: [per steen], sure }, of null als er geen twee groepjes zijn.
+ */
+export function safeGroup(quads, isSkull) {
+  const mid = quads.map((q) => [0, 1].map((k) => q.reduce((s, p) => s + p[k], 0) / 4));
+  const widths = quads.map((q) => q.reduce((s, p, i) => s + Math.hypot(p[0] - q[(i + 1) % 4][0], p[1] - q[(i + 1) % 4][1]), 0) / 4).sort((a, b) => a - b);
+  const width = widths[widths.length >> 1];
+  // Voeg steeds de dichtstbijzijnde groepjes samen tot er twee over zijn.
+  let groups = quads.map((_, i) => [i]), inside = 0;
+  const nearest = () => {
+    let best = [Infinity];
+    groups.forEach((g, a) => groups.forEach((h, b) => {
+      if (a < b) for (const i of g) for (const j of h) {
+        const d = Math.hypot(mid[i][0] - mid[j][0], mid[i][1] - mid[j][1]) / width - 1;
+        if (d < best[0]) best = [d, a, b];
+      }
+    }));
+    return best;
+  };
+  while (groups.length > 2) {
+    const [d, a, b] = nearest();
+    inside = Math.max(inside, d);
+    groups[a].push(...groups[b]);
+    groups = groups.filter((_, k) => k !== b);
+  }
+  if (groups.length !== 2) return null;
+  const [gap] = nearest();
+  // Stenen die elkaar raken hebben ruimte 0; reken daarom met minstens een halve steen.
+  const ratio = gap / Math.max(inside, 0.5);
+  if (gap < GAP.min || ratio < GAP.ratio) return null;
+  const [kept, rest] = groups[0].some((i) => isSkull[i]) ? [groups[1], groups[0]] : groups;
+  if (kept.some((i) => isSkull[i]) || !rest.some((i) => isSkull[i])) return null;
+  // Alleen doodskoppen apart kan ook betekenen dat de rest gewoon is blijven liggen.
+  const sure = ratio >= GAP.sure && rest.some((i) => !isSkull[i]);
+  return { safe: quads.map((_, i) => kept.includes(i)), sure };
+}
+
 export const encode = (bytes) => btoa(String.fromCharCode(...bytes));
 export const decode = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
