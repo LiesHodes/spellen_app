@@ -1,5 +1,5 @@
 import {
-  SYMBOLS, SYMBOL_KEYS, CARDS, SPECIAL_CARDS, VARIANTS, cardsFor, emptyDice, countDice, mergeSettings,
+  SYMBOLS, SYMBOL_KEYS, CARDS, SHIPS, SPECIAL_CARDS, VARIANTS, cardsFor, emptyDice, countDice, mergeSettings,
   askIsland, savedMatters, turnProblem, scoreTurn, replay,
 } from './rules.js';
 import { finishedGames, playerStats, averageCurve, competition, records, onPaper, PRIOR_GAMES } from './stats.js';
@@ -262,6 +262,16 @@ function bars(rows, format) {
   return `<div class="bars">${rows.sort((a, b) => b.v - a.v).map((r) => `<div><span class="name">${esc(r.p.name)}</span><span class="track"><span class="fill" style="width:${max ? Math.max(0, (r.v / max) * 100) : 0}%"></span></span><b class="num">${format(r.v)}</b></div>`).join('')}</div>`;
 }
 
+/** Wie trekt de meeste zeeslagkaarten: alle samen en per soort. Handgeschreven potjes tellen niet mee. */
+function shipDraws(st) {
+  const kinds = Object.keys(SHIPS), who = st.filter((s) => s.full);
+  const drawn = (s, cards) => cards.reduce((n, c) => n + (s.cards[c] || 0), 0);
+  if (!who.some((s) => drawn(s, kinds))) return '';
+  const part = (title, cards) => `<h3>${title}</h3>${bars(who.map((s) => ({ p: s.p, v: drawn(s, cards) / (perGame ? s.full : 1) })), (v) => (perGame ? dec(v) : fmt(v)))}`;
+  return `<section class="panel"><h2>Zeeslagen getrokken</h2>${part('Alle zeeslagen', kinds)}
+    ${kinds.map((c) => part(`${CARDS[c].icon} Met ${SHIPS[c][0]} sabels`, [c])).join('')}</section>`;
+}
+
 function viewStats() {
   const comps = [...S().competitions].sort((a, b) => a.archived - b.archived || b.created_at.localeCompare(a.created_at));
   if (!comps.some((c) => c.id === filter.competition)) filter.competition = comps[0]?.id || '';
@@ -312,6 +322,7 @@ function viewStats() {
     ${last ? '' : `<div class="seg" role="group" aria-label="Weergave"><button data-act="norm" data-v="1" data-key="n1" aria-pressed="${perGame}">Gemiddeld per potje</button><button data-act="norm" data-v="" data-key="n0" aria-pressed="${!perGame}">Totaal</button></div>`}
     ${metric('Punten', 'points')}${metric('Minpunten', 'minus')}<p class="muted">Minpunten zijn verloren zeeslagen, verbroken vrede en wat je kwijtraakt door andermans Doodskopeiland.</p>
     ${metric('Doodskoppen gegooid', 'skulls', '', 1, 'full')}${metric('Keren af', 'busts', '', 1, 'full')}
+    ${shipDraws(st)}
     <section class="panel"><h2>${last ? 'Spelverloop' : 'Gemiddeld spelverloop'}</h2><p class="muted">${last ? 'Stand' : 'Gemiddelde stand'} na elke ronde.</p>
       <div class="chips">${st.map((s) => `<button class="chip" data-act="curve" data-v="${s.id}" data-key="cv-${s.id}" aria-pressed="${curvePlayers.includes(s.id)}">${dot(s.p)}${esc(s.p.name)}</button>`).join('')}</div>
       ${lineChart(st.filter((s) => curvePlayers.includes(s.id)).map((s) => ({ name: s.p.name, color: s.p.color, values: averageCurve(s.curves) })), 'Gemiddelde stand per ronde, per speler')}</section>
