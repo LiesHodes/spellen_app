@@ -74,5 +74,9 @@ await fails(teach(fresh, [{ ...sample(), data: 'A'.repeat(7000) }]), 'check cons
 await teach(fresh, Array.from({ length: 200 }, sample));
 await fails(teach(fresh, Array.from({ length: 200 }, sample)), 'INVALID');
 
+// De dagelijkse ping werkt voor bezoekers, de tabel zelf is dicht.
+assert.ok(await val('select public.keep_alive() v'));
+await fails(c.query('select * from public.app_heartbeat'), 'permission denied');
+
 await c.end();
 console.log('Databasetests geslaagd');

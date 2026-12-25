@@ -54,6 +54,8 @@ De database staat in het Supabase-project `spellen` en `docs/config.js` verwijst
 
 Zonder stap 1 en 2 werkt de app ook, maar dan alleen op één toestel.
 
+Een gratis Supabase-project gaat na een week zonder activiteit op pauze. Daarom roept GitHub Actions (`.github/workflows/keepalive.yml`) elke dag `keep_alive()` aan. Mislukt dat, dan mailt GitHub je.
+
 ## Spelversies
 
 | | Oud | Nieuw |
