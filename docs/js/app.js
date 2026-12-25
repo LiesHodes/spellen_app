@@ -12,6 +12,7 @@ import { SPRITE, ui } from './icons.js';
 import { nameDie, nameCard, readCard, prepare, classify, encode, safeGroup, isBack } from './vision.js';
 import { DICE } from './samples.js';
 import { lineChart, chartHover } from './chart.js';
+import { checkUpdate, takePlace } from './update.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -901,6 +902,13 @@ async function poll() {
 setInterval(poll, 4000);
 document.addEventListener('visibilitychange', poll);
 
+/** Kan de app nu herladen zonder dat iemand iets kwijtraakt? Een ingevulde beurt, venster of tekstveld telt als bezig. */
+const idle = () => !busy && !dragging && !setup && !paper.active() && !document.querySelector('dialog[open]')
+  && !(draft && (draft.editId || draft.card || countDice(draft.dice)))
+  && ![...document.querySelectorAll('input[type="text"],input[type="number"]')].some((i) => i === document.activeElement || i.value !== i.defaultValue);
+const update = () => { if (!document.hidden) checkUpdate({ idle, place: () => ({ group: store && db.refId(store.ref), tab, gameId }) }); };
+document.addEventListener('visibilitychange', update);
+
 async function handleInvite() {
   const m = /^#join=(.+)$/.exec(location.hash);
   if (!m) return false;
@@ -916,6 +924,11 @@ document.body.insertAdjacentHTML('afterbegin', SPRITE);
 chartHover($('view'));
 if (!(await handleInvite())) {
   const g = db.currentGroup();
-  if (g) openGroup(g); else render();
+  const place = takePlace();
+  if (g) {
+    openGroup(g);
+    if (place?.group === db.refId(g)) { ({ tab, gameId } = place); render(); }
+  } else render();
 }
+update();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

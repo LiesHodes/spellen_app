@@ -89,4 +89,12 @@ npm start
 npm test
 ```
 
+Draai na elke wijziging in `docs` ook dit, anders werken telefoons zichzelf niet bij (`npm test` controleert het):
+
+```bash
+npm run version
+```
+
+**Automatisch bijwerken:** bij het openen vergelijkt de app zijn versie (`version.js`) met die online. Is er een nieuwe, dan herlaadt hij en kom je terug waar je was. Ben je iets aan het invullen, dan wacht hij tot de volgende keer openen.
+
 `tests/db.mjs` test de databasefuncties tegen een lege lokale Postgres. Spelregels staan in `docs/js/rules.js`, beeldherkenning in `docs/js/vision.js`, de getekende symbolen in `docs/js/icons.js`, statistieken in `docs/js/stats.js`.
