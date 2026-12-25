@@ -13,6 +13,7 @@ Scorebord voor het dobbelspel **1000 Bommen & Granaten**: scan de stenen en de k
 - **Geen accounts.** Een groep heeft een willekeurige code van 12 tekens. Wie de code heeft, kan alles zien en wijzigen. Lekt de code uit, maak dan een nieuwe bij Instellingen.
 - **Samen invoeren.** Elke telefoon haalt elke 4 seconden wijzigingen op. Dezelfde beurt kan niet twee keer worden opgeslagen.
 - **Ruwe beurten.** We bewaren kaart en stenen per beurt, niet alleen de punten. Alle statistieken worden daaruit berekend, dus nieuwe statistieken werken ook voor oude potjes. Van een handgeschreven potje bewaren we de regels van het blad.
+- **Kort op het toestel.** Elke telefoon bewaart de hele groep, zodat de app ook zonder internet werkt. Die opslag is klein, dus `pack.js` schrijft beurten daar kort op. De database bewaart ze voluit.
 - **Regels per potje.** Een potje bewaart de regels waarmee het begon. Instellingen aanpassen verandert oude potjes niet.
 - **Foto's** blijven op je telefoon. Alleen kleine voorbeeldplaatjes (32×32 of 32×48 punten) van stenen en kaarten worden met de groep gedeeld.
 

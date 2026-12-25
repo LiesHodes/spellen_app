@@ -1,5 +1,6 @@
 // Opslag. Een groep staat in de cloud (Supabase, gedeeld) of alleen op dit toestel.
 import { SUPABASE_URL, SUPABASE_KEY } from '../config.js';
+import { pack, unpack, sameTurns } from './pack.js';
 
 export const cloudEnabled = Boolean(SUPABASE_URL && SUPABASE_KEY);
 const KINDS = { player: 'players', competition: 'competitions', game: 'games', turn: 'turns', sample: 'samples' };
@@ -11,6 +12,13 @@ const read = (k, fallback) => {
   try { return JSON.parse(localStorage.getItem(k)) ?? fallback; } catch { return fallback; }
 };
 const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+/** Bij het meedoen komen ook gewiste rijen mee; die horen niet in de stand. */
+function dropDeleted(state) {
+  for (const list of Object.values(KINDS)) if (state[list]) state[list] = state[list].filter((r) => !r.deleted);
+  return state;
+}
+const writeState = (ref, state) => write(dataKey(ref), pack(state));
 
 const MESSAGES = {
   UNKNOWN_CODE: 'Deze groepscode bestaat niet (meer).',
@@ -80,7 +88,7 @@ export async function joinGroup(input) {
   const data = await rpc('bg_load', { p_code: code, p_since: 0 });
   if (!data) throw new StoreError('UNKNOWN_CODE');
   const ref = { code, name: data.group.name };
-  write(dataKey(ref), data);
+  writeState(ref, dropDeleted(data));
   remember(ref);
   return ref;
 }
@@ -95,18 +103,26 @@ function merge(state, kind, rows) {
 export class Store {
   constructor(ref) {
     this.ref = ref;
-    this.state = read(dataKey(ref), empty(ref.name));
-    // Bij het meedoen komen ook gewiste rijen mee; die horen niet in de stand.
-    for (const list of Object.values(KINDS)) if (this.state[list]) this.state[list] = this.state[list].filter((r) => !r.deleted);
+    const stored = read(dataKey(ref), empty(ref.name));
+    this.state = dropDeleted(unpack(stored));
     if (!this.state.samples) { // bewaard door een eerdere versie van de app
       this.state.samples = [];
       if (ref.code) this.state.version = 0;
     }
+    if (!stored.packed) this.shrink();
+  }
+
+  /** Zet de oude, lange vorm eenmalig om. Alleen als er precies hetzelfde uit terugkomt. */
+  shrink() {
+    try {
+      const short = JSON.stringify(pack(this.state));
+      if (sameTurns(this.state.turns, unpack(JSON.parse(short)).turns)) localStorage.setItem(dataKey(this.ref), short);
+    } catch { /* de lange vorm blijft staan en blijft werken */ }
   }
 
   save() {
     // Een volle localStorage mag het spelen niet blokkeren bij een cloudgroep.
-    try { write(dataKey(this.ref), this.state); } catch (e) { if (!this.ref.code) throw e; }
+    try { writeState(this.ref, this.state); } catch (e) { if (!this.ref.code) throw e; }
     if (this.ref.name !== this.state.group.name) {
       this.ref.name = this.state.group.name;
       write(GROUPS_KEY, listGroups().map((g) => (refId(g) === refId(this.ref) ? this.ref : g)));
