@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID as uuid } from 'node:crypto';
 import pg from 'pg';
+import { toLog } from '../docs/js/pack.js';
+import { CARD_KEYS } from '../docs/js/rules.js';
 
 const c = new pg.Client();
 await c.connect();
@@ -73,6 +75,36 @@ await fails(teach('NOPE', []), 'UNKNOWN_CODE');
 await fails(teach(fresh, [{ ...sample(), data: 'A'.repeat(7000) }]), 'check constraint');
 await teach(fresh, Array.from({ length: 200 }, sample));
 await fails(teach(fresh, Array.from({ length: 200 }, sample)), 'INVALID');
+
+// Eerste keer laden: nieuwste potjes heel, oudere als verslag dat de app precies zo kan lezen.
+const C = (await val("select public.bg_create_group('C') v")).code;
+const [c1, c2] = [uuid(), uuid()];
+await push(C, 'player', { id: c1, name: 'Anna' });
+await push(C, 'player', { id: c2, name: 'Bo' });
+const cards = CARD_KEYS;
+const made = [];
+for (let n = 0; n < 4; n++) {
+  const g = { id: uuid(), variant: 'new', rules: { target: 6000 }, player_ids: [c2, c1], status: 'finished', started_at: `2026-12-2${n}T12:00:00.000Z` };
+  await push(C, 'game', g);
+  const turns = cards.map((card, i) => ({ id: uuid(), game_id: g.id, seq: i, player_id: g.player_ids[i % 2], card, scanned: true,
+    dice: { coin: i % 4, diamond: 1, saber: 2, monkey: 0, parrot: 1, skull: 4 - (i % 4) }, island: [null, true, false][i % 3],
+    saved: i % 5 ? null : { coin: 1, diamond: 1, saber: 0, monkey: 0, parrot: 0, skull: 0 }, created_at: new Date().toISOString() }));
+  for (const t of turns) await push(C, 'turn', t);
+  made.push({ g, turns });
+}
+await push(C, 'turn', { ...made[0].turns.at(-1), deleted: true });
+await push(C, 'game', { ...made[1].g, deleted: true });
+const start = await val('select public.bg_load_start($1, 2) v', [C]);
+assert.equal(start.version, (await load(C)).version);
+assert.equal(start.games.length, 3);
+assert.deepEqual(new Set(start.turns.map((t) => t.game_id)), new Set([made[2].g.id, made[3].g.id]));
+assert.deepEqual(start.logs, { [made[0].g.id]: toLog(made[0].g, made[0].turns.slice(0, -1)) });
+assert.ok(!('nr' in start.games[0]) && !('group_id' in start.turns[0]));
+assert.equal((await val('select public.bg_load_game($1, $2) v', [C, made[0].g.id])).length, cards.length - 1);
+assert.deepEqual(await val('select public.bg_load_game($1, $2) v', [B, made[0].g.id]), []); // andere groep ziet niets
+assert.equal(await val('select public.bg_load_start($1) v', ['NOPE']), null);
+assert.equal(await val('select public.bg_load_game($1, $2) v', ['NOPE', made[0].g.id]), null);
+await fails(c.query('select public.bg_log_turn(null, null)'), 'permission denied');
 
 // De dagelijkse ping werkt voor bezoekers, de tabel zelf is dicht.
 assert.ok(await val('select public.keep_alive() v'));

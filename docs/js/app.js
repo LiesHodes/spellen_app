@@ -149,9 +149,13 @@ const groupList = () => `<ul class="list">${db.listGroups().map((g) => `<li><but
 function viewPlay() {
   if (paper.active()) return paper.view();
   if (setup) return viewSetup();
-  const game = S().games.find((g) => g.id === gameId);
-  if (game) return viewGame(game);
-  const games = [...S().games].sort((a, b) => b.started_at.localeCompare(a.started_at));
+  const opened = game();
+  if (opened) return viewGame(opened);
+  const recent = db.recentGames(S());
+  // Oudere potjes staan hier alleen als ze nog bezig zijn.
+  const older = S().games.filter((g) => !recent.includes(g) && !g.rules.sheet && !S().logs[g.id] && !replay(g, turnsOf(g.id)).finished)
+    .sort((a, b) => b.started_at.localeCompare(a.started_at));
+  const games = [...recent, ...older];
   const item = (g) => {
     const r = replay(g, turnsOf(g.id));
     return { g, done: r.finished, html: `<li><button class="link" data-act="open-game" data-v="${g.id}"><b>${esc(names(g.player_ids))}</b><br>
@@ -162,7 +166,8 @@ function viewPlay() {
   return `<button class="btn main big wide" data-act="new-game">${ui('play')} Nieuw potje</button>
     <button class="btn wide" data-act="new-paper">${ui('note')} Handgeschreven potje invoeren</button>
     ${open.length ? `<section class="panel"><h2>Bezig</h2><ul class="list">${open.map((i) => i.html).join('')}</ul></section>` : ''}
-    <section class="panel"><h2>Gespeeld</h2>${done.length ? `<ul class="list">${done.map((i) => i.html).join('')}</ul>` : '<p class="muted">Nog geen potjes uitgespeeld.</p>'}</section>`;
+    <section class="panel"><h2>Gespeeld</h2>${done.length ? `<ul class="list">${done.map((i) => i.html).join('')}</ul>` : '<p class="muted">Nog geen potjes uitgespeeld.</p>'}
+      ${S().games.length > games.length ? `<p class="muted">Je ziet de laatste ${db.RECENT} potjes. De ${fmt(S().games.length - games.length)} oudere tellen mee in de statistieken en competitie.</p>` : ''}</section>`;
 }
 
 function viewSetup() {
@@ -396,7 +401,8 @@ const startSetup = (ids = [], from = null) => {
   setup = { players: ids, variant: from?.variant || settings().variant, competition: from ? from.competition_id || '' : S().competitions.filter((c) => !c.archived).at(-1)?.id || '' };
   tab = 'play';
 };
-const game = () => S().games.find((g) => g.id === gameId);
+// Van een oud potje is er alleen een verslag voor de statistieken; dat is niet te openen.
+const game = () => S().games.find((g) => g.id === gameId && !S().logs[g.id]);
 
 /** Slaat de ingevulde beurt op en laat zien wat het opleverde, met een knop om het te herstellen. */
 async function saveDraft() {
@@ -741,14 +747,14 @@ async function scanDialog() {
   const review = () => {
     d.className = 'review';
     const t = turn(), dice = items.filter((i) => i.kind === 'die'), safeList = safeDice().list;
-    const open1 = items[picking], left = items.filter((i) => !i.label).length;
+    const opened = items[picking], left = items.filter((i) => !i.label).length;
     const island1 = !left && askIsland(t), keep = !left && savedMatters(t);
     const tile = (it) => {
       const i = items.indexOf(it), info = it.kind === 'die' ? SYMBOLS[it.label] : CARDS[it.label];
       const safe = keep && it.kind === 'die' && safeList.includes(it) && it.label !== 'skull';
       return `<button class="tile ${it.label ? (it.sure || it.touched ? '' : 'doubt') : 'empty'} ${safe ? 'safe' : ''}" data-x="tile" data-i="${i}" aria-pressed="${i === picking}">${it.img ? `<img src="${it.img}" alt="">` : ''}<span>${it.label ? `${info.icon}<small>${info.name}</small>` : '?'}</span></button>`;
     };
-    const options = !open1 ? [] : open1.kind === 'die' ? SYMBOL_KEYS.map((k) => [k, SYMBOLS[k]]) : (open1.ship ? cards.filter(isShip) : cards).map((k) => [k, CARDS[k]]);
+    const options = !opened ? [] : opened.kind === 'die' ? SYMBOL_KEYS.map((k) => [k, SYMBOLS[k]]) : (opened.ship ? cards.filter(isShip) : cards).map((k) => [k, CARDS[k]]);
     const problem = turnProblem(t);
     const res = problem ? null : scoreTurn(t, game().rules, game().player_ids.length);
     const total = res && (res.others ? `anderen ${fmt(res.others)}` : `${fmt(res.own)} punten`);
@@ -756,10 +762,10 @@ async function scanDialog() {
       ${items.some((i) => i.bytes && !i.guess && !i.ship) ? '<p class="note">Wat de app nog niet kent, wijs je één keer aan. Daarna herkent hij het zelf.</p>' : ''}
       <div class="tiles">${dice.map(tile).join('')}</div>${items.filter((i) => i.kind === 'card').map(tile).join('')}
       ${dice.length !== 8 ? `<p class="muted">${dice.length} stenen gevonden in plaats van 8. ${dice.length < 8 ? 'Scan opnieuw, of vul de rest zelf aan.' : 'Tik een vlak aan dat geen steen is en kies “Geen steen”.'}</p>` : ''}
-      ${open1 ? `<h3>${open1.kind === 'die' ? (open1.img ? 'Welk symbool ligt boven?' : 'Deze steen is niet gevonden. Welk symbool ligt boven?') : open1.ship ? 'Welk getal staat er op het schip?' : 'Welke kaart is dit?'}</h3><div class="options">${options.map(([k, v]) => `<button data-x="label" data-v="${k}" aria-pressed="${open1.label === k}">${v.icon}${v.name}</button>`).join('')}
-        ${open1.kind === 'die' ? `<button data-x="drop">${ui('close')}Geen steen</button>` : open1.ship ? `<button data-x="noship">${ui('back')}Andere kaart</button>` : open1.bytes ? `<button data-x="pile">${ui('close')}Gedekte stapel</button>` : ''}</div>`
+      ${opened ? `<h3>${opened.kind === 'die' ? (opened.img ? 'Welk symbool ligt boven?' : 'Deze steen is niet gevonden. Welk symbool ligt boven?') : opened.ship ? 'Welk getal staat er op het schip?' : 'Welke kaart is dit?'}</h3><div class="options">${options.map(([k, v]) => `<button data-x="label" data-v="${k}" aria-pressed="${opened.label === k}">${v.icon}${v.name}</button>`).join('')}
+        ${opened.kind === 'die' ? `<button data-x="drop">${ui('close')}Geen steen</button>` : opened.ship ? `<button data-x="noship">${ui('back')}Andere kaart</button>` : opened.bytes ? `<button data-x="pile">${ui('close')}Gedekte stapel</button>` : ''}</div>`
         : island1 && dice.length === 8 ? `<h3>Lagen er bij de eerste worp al 4 of meer doodskoppen?</h3><div class="row"><button class="btn big grow" data-x="island" data-v="1" aria-pressed="${island === true}">Ja, eiland</button><button class="btn big grow" data-x="island" data-v="" aria-pressed="${island === false}">${isShip(t.card) ? 'Nee, zeeslag verloren' : 'Nee, af'}</button></div>` : ''}
-      ${keep && !open1 && (!island1 || island === false) ? `<h3>Welke stenen lagen veilig op Schateiland?</h3><p class="muted">${safeList.length ? 'Dit groepje lijkt veilig te liggen. Klopt het niet, tik dan stenen aan of uit.' : 'Je bent af, dus alleen die tellen. Tik ze aan.'}</p>
+      ${keep && !opened && (!island1 || island === false) ? `<h3>Welke stenen lagen veilig op Schateiland?</h3><p class="muted">${safeList.length ? 'Dit groepje lijkt veilig te liggen. Klopt het niet, tik dan stenen aan of uit.' : 'Je bent af, dus alleen die tellen. Tik ze aan.'}</p>
         <div class="options">${dice.filter((i) => i.label !== 'skull').map((it) => `<button data-x="safe" data-i="${items.indexOf(it)}" aria-pressed="${safeList.includes(it)}">${SYMBOLS[it.label].icon}${safeList.includes(it) ? 'veilig' : 'niet'}</button>`).join('')}</div>` : ''}
       <div class="row"><button class="btn" data-x="again">Opnieuw</button>${res ? `<button class="btn main big grow" data-x="ok">Opslaan: ${total}</button>` : left ? '' : dice.length === 8 ? '' : '<button class="btn main big grow" data-x="fill">Zelf aanvullen</button>'}</div></div>`;
   };

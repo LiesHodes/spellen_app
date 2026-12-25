@@ -61,3 +61,30 @@ export function sameTurns(a, b) {
   const seen = new Map(a.map((t) => [t.id, canon(t)]));
   return seen.size === a.length && b.every((t) => seen.get(t.id) === canon(t));
 }
+
+// ---------- oude potjes ----------
+// Van een oud potje bewaart het toestel alleen een verslag: per beurt speler, kaart, stenen, eiland en
+// eventueel de veilige stenen, bijvoorbeeld "2c4100120". Daar volgen alle statistieken uit, maar er is
+// niets aan te passen. De database maakt hetzelfde verslag in bg_load_start.
+const letter = (i) => String.fromCharCode(97 + i);
+
+/** Verslag van een potje (turns op seq gesorteerd), of null als iets er niet in past. */
+export function toLog(game, turns) {
+  const parts = turns.map((t) => {
+    const p = game.player_ids.indexOf(t.player_id), card = CARDS.indexOf(t.card), island = ISLAND.indexOf(t.island ?? null);
+    if (p < 0 || p > 9 || card < 0 || island < 0 || !diceFits(t.dice) || (t.saved && !diceFits(t.saved))) return null;
+    return p + letter(card) + packDice(t.dice) + island + (t.saved ? packDice(t.saved) : '');
+  });
+  return parts.includes(null) ? null : parts.join(',');
+}
+
+const LOG = /^\d[a-n]\d{6}[012](\d{6})?$/;
+/** Beurten uit een verslag, of null als het verslag niet te lezen is. */
+export function fromLog(game, log) {
+  const parts = log.split(',');
+  if (!parts.every((s) => LOG.test(s) && s[0] < game.player_ids.length)) return null;
+  return parts.map((s, i) => ({
+    id: `${game.id}:${i}`, game_id: game.id, seq: i, player_id: game.player_ids[s[0]], card: CARDS[s.charCodeAt(1) - 97],
+    dice: unpackDice(s.slice(2, 8)), island: ISLAND[s[8]], saved: s.length > 9 ? unpackDice(s.slice(9)) : null,
+  }));
+}

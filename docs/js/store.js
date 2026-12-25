@@ -1,8 +1,11 @@
 // Opslag. Een groep staat in de cloud (Supabase, gedeeld) of alleen op dit toestel.
 import { SUPABASE_URL, SUPABASE_KEY } from '../config.js';
-import { pack, unpack, sameTurns } from './pack.js';
+import { pack, unpack, sameTurns, toLog, fromLog } from './pack.js';
+import { replay } from './rules.js';
 
 export const cloudEnabled = Boolean(SUPABASE_URL && SUPABASE_KEY);
+/** Zoveel potjes blijven zichtbaar en aan te passen; oudere tellen alleen mee in de statistieken. */
+export const RECENT = 10;
 const KINDS = { player: 'players', competition: 'competitions', game: 'games', turn: 'turns', sample: 'samples' };
 const GROUPS_KEY = 'bg.groups';
 const CURRENT_KEY = 'bg.current';
@@ -64,7 +67,7 @@ export function forgetGroup(ref) {
   localStorage.removeItem(dataKey(ref));
 }
 
-const empty = (name) => ({ version: 0, group: { name, settings: {} }, players: [], competitions: [], games: [], turns: [], samples: [] });
+const empty = (name) => ({ version: 0, group: { name, settings: {} }, players: [], competitions: [], games: [], turns: [], samples: [], logs: {} });
 
 export async function createGroup(name, shared) {
   let ref;
@@ -85,13 +88,17 @@ export const cleanCode = (s) => {
 
 export async function joinGroup(input) {
   const code = cleanCode(input);
-  const data = await rpc('bg_load', { p_code: code, p_since: 0 });
+  const data = await rpc('bg_load_start', { p_code: code, p_recent: RECENT });
   if (!data) throw new StoreError('UNKNOWN_CODE');
   const ref = { code, name: data.group.name };
   writeState(ref, dropDeleted(data));
   remember(ref);
   return ref;
 }
+
+/** De nieuwste potjes, nieuwste eerst. Bij gelijke tijd beslist het id, net als in de database. */
+export const recentGames = (state) => [...state.games]
+  .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at) || (a.id < b.id ? 1 : -1)).slice(0, RECENT);
 
 function merge(state, kind, rows) {
   const list = KINDS[kind];
@@ -103,12 +110,14 @@ function merge(state, kind, rows) {
 export class Store {
   constructor(ref) {
     this.ref = ref;
+    this.checked = new Map(); // verslagen die al zijn nagekeken
     const stored = read(dataKey(ref), empty(ref.name));
     this.state = dropDeleted(unpack(stored));
     if (!this.state.samples) { // bewaard door een eerdere versie van de app
       this.state.samples = [];
       if (ref.code) this.state.version = 0;
     }
+    this.state.logs ??= {};
     if (!stored.packed) this.shrink();
   }
 
@@ -120,7 +129,60 @@ export class Store {
     } catch { /* de lange vorm blijft staan en blijft werken */ }
   }
 
+  /**
+   * Vervangt de beurten van oude, uitgespeelde potjes door een kort verslag. Alleen bij een gedeelde
+   * groep: daar staan de beurten zelf in de database. Een potje dat nog bezig is blijft heel.
+   */
+  archive() {
+    const { state } = this;
+    const ids = new Set(state.games.map((g) => g.id));
+    for (const id of Object.keys(state.logs)) if (!ids.has(id)) delete state.logs[id];
+    if (!this.ref.code || state.games.length <= RECENT) return;
+    const keep = new Set(recentGames(state).map((g) => g.id));
+    const byGame = new Map();
+    for (const t of state.turns) if (!keep.has(t.game_id)) byGame.set(t.game_id, [...(byGame.get(t.game_id) || []), t]);
+    const gone = new Set();
+    for (const g of state.games) {
+      const turns = byGame.get(g.id)?.sort((a, b) => a.seq - b.seq);
+      if (!turns || !replay(g, turns).finished) continue;
+      const log = toLog(g, turns);
+      if (log) { state.logs[g.id] = log; gone.add(g.id); }
+    }
+    if (gone.size) state.turns = state.turns.filter((t) => !gone.has(t.game_id));
+  }
+
+  /** Haalt alle beurten van één potje op, zodat het weer aan te passen is. */
+  async loadGame(id) {
+    const turns = await rpc('bg_load_game', { p_code: this.ref.code, p_game: id });
+    if (!turns) throw new StoreError('UNKNOWN_CODE');
+    return turns;
+  }
+
+  /** Potjes met een verslag die toch heel moeten zijn: weer bij de nieuwste, niet uitgespeeld of onleesbaar. */
+  async restore() {
+    const { state } = this;
+    if (!Object.keys(state.logs).length) return false;
+    const recent = new Set(recentGames(state).map((g) => g.id));
+    let changed = false;
+    for (const g of state.games) {
+      const log = state.logs[g.id];
+      if (!log) continue;
+      if (!recent.has(g.id)) {
+        const key = `${log}|${g.status}|${JSON.stringify(g.rules)}`;
+        if (this.checked.get(g.id) === key) continue;
+        const turns = fromLog(g, log);
+        if (turns && replay(g, turns).finished) { this.checked.set(g.id, key); continue; }
+      }
+      const turns = await this.loadGame(g.id);
+      delete state.logs[g.id];
+      merge(state, 'turn', turns);
+      changed = true;
+    }
+    return changed;
+  }
+
   save() {
+    this.archive();
     // Een volle localStorage mag het spelen niet blokkeren bij een cloudgroep.
     try { writeState(this.ref, this.state); } catch (e) { if (!this.ref.code) throw e; }
     if (this.ref.name !== this.state.group.name) {
@@ -132,12 +194,31 @@ export class Store {
   /** Haalt wijzigingen van anderen op. Geeft true als er iets veranderd is. */
   async sync() {
     if (!this.ref.code) return false;
+    if (!this.state.version) { // nog niets op dit toestel: haal oude potjes meteen als verslag op
+      const start = await rpc('bg_load_start', { p_code: this.ref.code, p_recent: RECENT });
+      if (!start) throw new StoreError('UNKNOWN_CODE');
+      this.state = start;
+      await this.restore().catch(() => {});
+      this.save();
+      return true;
+    }
     const data = await rpc('bg_load', { p_code: this.ref.code, p_since: this.state.version });
     if (!data) throw new StoreError('UNKNOWN_CODE');
-    if (data.version <= this.state.version) return false;
+    if (data.version <= this.state.version) {
+      if (!(await this.restore())) return false;
+      this.save();
+      return true;
+    }
+    // Is er iets veranderd in een oud potje, haal dan alle beurten op en maak een nieuw verslag.
+    const touched = [...new Set(data.turns.map((t) => t.game_id))].filter((id) => this.state.logs[id]);
+    const whole = [];
+    for (const id of touched) whole.push(...await this.loadGame(id));
+    for (const id of touched) delete this.state.logs[id];
+    merge(this.state, 'turn', whole);
     for (const [kind, list] of Object.entries(KINDS)) merge(this.state, kind, data[list]);
     this.state.group = data.group;
     this.state.version = data.version;
+    await this.restore().catch(() => {}); // lukt dit niet, dan bij de volgende keer
     this.save();
     return true;
   }
